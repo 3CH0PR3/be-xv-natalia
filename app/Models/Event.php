@@ -19,6 +19,7 @@ class Event extends Model
     'party_celebrations_count',
     'db_scope',
     'epoch',
+    'cache_bust_token',
   ];
 
   protected function casts(): array

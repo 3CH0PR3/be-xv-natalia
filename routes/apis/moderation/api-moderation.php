@@ -12,4 +12,5 @@ Route::prefix('moderation')->middleware('host.pin')->group(function (): void {
   Route::post('/tables/expel', [ModerationController::class, 'expelGuest']);
   Route::get('/export-zip', [ModerationController::class, 'exportZip']);
   Route::post('/purge', [ModerationController::class, 'purgeEvent']);
+  Route::post('/cache-bust', [ModerationController::class, 'rotateCacheBustToken']);
 });

@@ -19,6 +19,7 @@ class EventStateResource extends JsonResource
       'venue' => $event->venue,
       'dbScope' => $event->db_scope ?? 'laravel-v1',
       'epoch' => (int) ($event->epoch ?? 1),
+      'cacheBustToken' => (string) ($event->cache_bust_token ?? ''),
       'partyReaction' => [
         'count' => $event->party_celebrations_count,
         'reacted' => $reactedByMe,

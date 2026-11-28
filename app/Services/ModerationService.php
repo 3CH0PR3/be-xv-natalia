@@ -9,6 +9,7 @@ use App\Actions\Moderation\BuildModerationMetricsAction;
 use App\Actions\Moderation\ChangeHostPinAction;
 use App\Actions\Moderation\ExportApprovedAlbumZipAction;
 use App\Actions\Moderation\PurgeEventDataAction;
+use App\Actions\Moderation\RotateCacheBustTokenAction;
 use App\Actions\Moderation\VerifyHostPinAction;
 use App\DTOs\DeviceLock\ExpelGuestData;
 use App\DTOs\Moderation\ChangeHostPinData;
@@ -28,6 +29,7 @@ final readonly class ModerationService
     private ExpelGuestAction $expelGuest,
     private ExportApprovedAlbumZipAction $exportZip,
     private PurgeEventDataAction $purgeEvent,
+    private RotateCacheBustTokenAction $rotateCacheBustToken,
   ) {}
 
   public function verifyHostPin(VerifyHostPinData $pin): bool
@@ -75,5 +77,12 @@ final readonly class ModerationService
     $event = $this->resolveEvent->execute($eventCode);
 
     return $this->purgeEvent->execute($event);
+  }
+
+  public function rotateCacheBustToken(string $eventCode): string
+  {
+    $event = $this->resolveEvent->execute($eventCode);
+
+    return $this->rotateCacheBustToken->execute($event);
   }
 }

@@ -90,4 +90,16 @@ class ModerationController extends Controller
 
     return $this->sendResponse(['success' => true], 'PIN de anfitriona actualizado exitosamente.', 200);
   }
+
+  public function rotateCacheBustToken(GetModerationMetricsRequest $request): JsonResponse
+  {
+    $viewer = $request->toDto();
+    $token = $this->service->rotateCacheBustToken($viewer->eventCode);
+
+    return $this->sendResponse(
+      ['cacheBustToken' => $token],
+      'Token de caché rotado. Todos los dispositivos limpiarán su caché local.',
+      200
+    );
+  }
 }
