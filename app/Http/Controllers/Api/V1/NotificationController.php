@@ -41,8 +41,7 @@ class NotificationController extends Controller
       ->whereIn('type', ['reaction', 'comment'])
       ->orderByDesc('created_at')
       ->limit(40)
-      ->get()
-      ->map($mapper);
+      ->get();
 
     // Globales: checkins de nuevos invitados (broadcast a todos)
     $global = GuestNotification::forEvent($eventCode)
@@ -50,12 +49,12 @@ class NotificationController extends Controller
       ->where('type', 'checkin')
       ->orderByDesc('created_at')
       ->limit(20)
-      ->get()
-      ->map($mapper);
+      ->get();
 
     $notifications = $private->merge($global)
-      ->sortByDesc('createdAt')
-      ->values();
+      ->sortByDesc('created_at')
+      ->values()
+      ->map($mapper);
 
     $unread = $notifications->where('isRead', false)->count();
 
