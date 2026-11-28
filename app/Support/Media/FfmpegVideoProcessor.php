@@ -57,14 +57,9 @@ final readonly class FfmpegVideoProcessor
 
   public function requiresTranscode(string $originalName, ?string $mimeType = null): bool
   {
-    $ext = strtolower((string) pathinfo($originalName, PATHINFO_EXTENSION));
-    if ($ext !== '' && in_array($ext, self::TRANSCODE_EXTENSIONS, true)) {
-      return true;
-    }
-
-    $cleanMime = strtolower(trim(explode(';', (string) $mimeType)[0]));
-
-    return $cleanMime !== '' && in_array($cleanMime, self::TRANSCODE_MIMES, true);
+    // Siempre transcodificar: normaliza a mp4/h264 1080p sin importar el formato origen.
+    // Esto comprime 4K, reduce bitrate excesivo y garantiza compatibilidad web universal.
+    return true;
   }
 
   public function probeMetadata(string $inputAbsPath): array

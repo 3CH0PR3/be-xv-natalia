@@ -138,6 +138,8 @@ final readonly class ProcessUploadOperationFileAction
 
     $thumbPath = null;
     if ($file->media_type === 'image') {
+      // Comprimir/redimensionar la imagen original a máx 2048px antes del thumbnail.
+      $this->helper->compressImageInPlace($targetDiskName, $finalPath);
       $thumbPath = $this->helper->createThumbnailFromStoredImage($targetDiskName, $finalPath, $event, $operation, $file)
         ?: $finalPath;
     }

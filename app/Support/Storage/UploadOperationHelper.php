@@ -191,6 +191,133 @@ final class UploadOperationHelper
     return null;
   }
 
+  /**
+   * Comprime y redimensiona una imagen a máximo 2048px en su lado mayor,
+   * reemplazando el archivo original en disco. JPEG/WebP al 85%, PNG al 85%.
+   * Retorna true si se reemplazó, false si se omitió (imagen ya pequeña o error).
+   */
+  public function compressImageInPlace(string $diskName, string $filePath, int $maxDim = 2048): bool
+  {
+    if (!function_exists('imagecreatetruecolor') || !function_exists('getimagesizefromstring')) {
+      return false;
+    }
+
+    $disk = Storage::disk($diskName);
+    $rawStream = $disk->readStream($filePath);
+    if ($rawStream === false) {
+      return false;
+    }
+
+    $tmpSrc = tempnam(sys_get_temp_dir(), 'xv_cmp_');
+    if ($tmpSrc === false) {
+      fclose($rawStream);
+      return false;
+    }
+
+    try {
+      $tmpHandle = fopen($tmpSrc, 'wb');
+      if ($tmpHandle === false) {
+        return false;
+      }
+      try {
+        stream_copy_to_stream($rawStream, $tmpHandle);
+      } finally {
+        fclose($tmpHandle);
+      }
+    } finally {
+      if (is_resource($rawStream)) {
+        fclose($rawStream);
+      }
+    }
+
+    try {
+      $info = @getimagesize($tmpSrc);
+      if (!$info || empty($info[0]) || empty($info[1])) {
+        return false;
+      }
+
+      $srcW = (int) $info[0];
+      $srcH = (int) $info[1];
+      $imageType = (int) ($info[2] ?? 0);
+
+      // Si ya cabe dentro del límite y es JPEG/WebP, solo recomprimir calidad.
+      // Para PNG muy grandes también redimensionar.
+      $needsResize = max($srcW, $srcH) > $maxDim;
+
+      if (!$needsResize && $imageType === IMAGETYPE_PNG) {
+        // PNG pequeño — no tiene sentido recomprimir, lo dejamos.
+        return false;
+      }
+
+      $srcImg = match ($imageType) {
+        IMAGETYPE_JPEG => function_exists('imagecreatefromjpeg') ? @imagecreatefromjpeg($tmpSrc) : false,
+        IMAGETYPE_PNG  => function_exists('imagecreatefrompng') ? @imagecreatefrompng($tmpSrc) : false,
+        IMAGETYPE_WEBP => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($tmpSrc) : false,
+        default => false,
+      };
+
+      if (!$srcImg) {
+        return false;
+      }
+
+      // Corregir orientación EXIF en JPEG.
+      if ($imageType === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+        $exif = @exif_read_data($tmpSrc);
+        $orientation = (int) ($exif['Orientation'] ?? 1);
+        $rotated = match ($orientation) {
+          3 => @imagerotate($srcImg, 180, 0),
+          6 => @imagerotate($srcImg, -90, 0),
+          8 => @imagerotate($srcImg, 90, 0),
+          default => false,
+        };
+        if ($rotated) {
+          imagedestroy($srcImg);
+          $srcImg = $rotated;
+          $srcW = imagesx($srcImg);
+          $srcH = imagesy($srcImg);
+        }
+      }
+
+      $scale = $needsResize ? min(1.0, $maxDim / max(1, $srcW, $srcH)) : 1.0;
+      $dstW = max(1, (int) round($srcW * $scale));
+      $dstH = max(1, (int) round($srcH * $scale));
+
+      $dstImg = imagecreatetruecolor($dstW, $dstH);
+      imagealphablending($dstImg, false);
+      imagesavealpha($dstImg, true);
+      $transparent = imagecolorallocatealpha($dstImg, 0, 0, 0, 127);
+      imagefilledrectangle($dstImg, 0, 0, $dstW, $dstH, $transparent);
+      imagealphablending($dstImg, true);
+      imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+      imagedestroy($srcImg);
+
+      // Preferir WebP para JPEG/WebP originales; mantener PNG para PNG.
+      $useWebp = $imageType !== IMAGETYPE_PNG && function_exists('imagewebp');
+
+      ob_start();
+      $ok = $useWebp
+        ? @imagewebp($dstImg, null, 85)
+        : ($imageType === IMAGETYPE_PNG
+          ? @imagepng($dstImg, null, 6)   // 0-9, 6 = balance velocidad/tamaño
+          : @imagejpeg($dstImg, null, 85));
+      $bytes = ob_get_clean();
+      imagedestroy($dstImg);
+
+      if (!$ok || !is_string($bytes) || strlen($bytes) <= 0) {
+        return false;
+      }
+
+      $disk->put($filePath, $bytes);
+      return true;
+    } catch (\Throwable) {
+      return false;
+    } finally {
+      if (is_file($tmpSrc)) {
+        @unlink($tmpSrc);
+      }
+    }
+  }
+
   public function createThumbnailFromStoredImage(
     string $diskName,
     string $finalPath,
