@@ -88,10 +88,16 @@ class ResolveDeviceLockAction
         ->first()
       : null;
 
+    // hw_fingerprint es un token generado por el mismo dispositivo —
+    // si coincide con uno de los candidates que el cliente envía, es el mismo tlf.
     if ($byHwFp) {
       return [$byHwFp, true];
     }
 
+    // Los niveles de hardware (metrics+gpu y resilient) solo se usan si el lock
+    // encontrado ya tiene registrado el device_id actual entre sus candidates.
+    // Esto evita que dos teléfonos del mismo modelo (igual GPU/métricas) se confundan:
+    // si el device_id nunca fue visto en ese lock, es un dispositivo diferente.
     $metrics = trim((string) ($hardwareSummary['metrics'] ?? ''));
     $gpu = trim((string) ($hardwareSummary['gpu'] ?? ''));
     $hasHardwareCriteria = $metrics !== '' && $gpu !== '';
@@ -104,16 +110,32 @@ class ResolveDeviceLockAction
         ->first()
       : null;
 
-    if ($byHardware) {
+    if ($byHardware && $this->deviceIdKnownToLock($byHardware, $deviceId, $candidates)) {
       return [$byHardware, true];
     }
 
     $byResilient = $this->findByResilientHardware($event, $hardwareSummary);
-    if ($byResilient) {
+    if ($byResilient && $this->deviceIdKnownToLock($byResilient, $deviceId, $candidates)) {
       return [$byResilient, true];
     }
 
     return [null, false];
+  }
+
+  /**
+   * Verifica que el device_id (o alguno de sus candidates) ya aparezca en
+   * fingerprint_candidates del lock — confirma contacto previo con ese dispositivo.
+   * Sin esta verificación, dos teléfonos del mismo modelo heredarían el mismo lock.
+   */
+  private function deviceIdKnownToLock(DeviceLock $lock, string $deviceId, array $candidates): bool
+  {
+    $known = array_filter((array) ($lock->fingerprint_candidates ?? []), 'is_string');
+    if (empty($known)) {
+      return false;
+    }
+    $lookFor = array_filter(array_merge([$deviceId], $candidates), static fn ($v) => $v !== '');
+
+    return !empty(array_intersect($lookFor, $known));
   }
 
   private function findByResilientHardware(Event $event, ?array $summary): ?DeviceLock
