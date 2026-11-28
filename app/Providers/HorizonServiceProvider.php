@@ -10,6 +10,14 @@ use Laravel\Horizon\HorizonApplicationServiceProvider;
 class HorizonServiceProvider extends HorizonApplicationServiceProvider
 {
   /**
+   * Solo registrar Horizon en Linux/Mac (producción/staging).
+   * En Windows (desarrollo local) Horizon no funciona — usar queue:work directamente.
+   */
+  public static function shouldRegister(): bool
+  {
+    return DIRECTORY_SEPARATOR === '/' && (bool) config('horizon.enabled', true);
+  }
+  /**
    * Bootstrap any application services.
    */
   public function boot(): void

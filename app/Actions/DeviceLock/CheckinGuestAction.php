@@ -92,34 +92,49 @@ class CheckinGuestAction
         );
       }
 
-      $duplicateName = DeviceLock::where('event_table_id', $lockedTable->id)
-        ->where('guest_name_slug', $nameSlug)
-        ->when($existingLock, static fn ($q) => $q->where('id', '!=', $existingLock->id))
-        ->exists();
+      // Solo validar nombre duplicado en registros nuevos.
+      // Si ya existe un lock para este dispositivo, conserva su propio nombre — no hay conflicto.
+      if (!$existingLock) {
+        $duplicateName = DeviceLock::where('event_table_id', $lockedTable->id)
+          ->where('guest_name_slug', $nameSlug)
+          ->exists();
 
-      if ($duplicateName) {
-        throw new DomainRuleException(
-          'NAME_ALREADY_TAKEN',
-          "Ya hay un invitado registrado como \"{$data->guestName}\" en {$lockedTable->code}. Agrega tu apellido.",
-          409
-        );
+        if ($duplicateName) {
+          throw new DomainRuleException(
+            'NAME_ALREADY_TAKEN',
+            "Ya hay un invitado registrado como \"{$data->guestName}\" en {$lockedTable->code}. Agrega tu apellido.",
+            409
+          );
+        }
       }
 
-      $canonicalDeviceId = $existingLock?->device_id ?: $data->deviceId;
-      $actorKey = DeviceLock::normalizeSlug($lockedTable->code) . '__' . $nameSlug;
-
-      $lock = DeviceLock::updateOrCreate(
-        ['event_id' => $event->id, 'device_id' => $canonicalDeviceId],
-        [
+      // Cuando ya existe un lock para este dispositivo, preservar su identidad (nombre,
+      // actor_key, locked_at) y solo actualizar la mesa y los fingerprints de hardware.
+      // El nombre únicamente cambia desde UpdateProfileAction, nunca desde checkin.
+      if ($existingLock) {
+        $existingLock->event_table_id = $lockedTable->id;
+        if ($data->hwFingerprint) {
+          $existingLock->hw_fingerprint = $data->hwFingerprint;
+        }
+        if (!empty($data->hardwareSummary)) {
+          $existingLock->hardware_summary = $data->hardwareSummary;
+        }
+        $existingLock->save();
+        $lock = $existingLock;
+      } else {
+        $actorKey = DeviceLock::normalizeSlug($lockedTable->code) . '__' . $nameSlug;
+        $lock = DeviceLock::create([
+          'event_id' => $event->id,
+          'device_id' => $data->deviceId,
           'event_table_id' => $lockedTable->id,
-          'hw_fingerprint' => $data->hwFingerprint ?: ($existingLock?->hw_fingerprint ?? ''),
-          'hardware_summary' => $data->hardwareSummary ?? $existingLock?->hardware_summary,
+          'hw_fingerprint' => $data->hwFingerprint ?? '',
+          'hardware_summary' => $data->hardwareSummary,
           'guest_name' => $data->guestName,
           'guest_name_slug' => $nameSlug,
           'actor_key' => $actorKey,
-          'locked_at' => $existingLock?->locked_at ?? now(),
-        ]
-      );
+          'locked_at' => now(),
+        ]);
+      }
 
       $candidatesToSync = array_values(array_unique(array_filter(array_merge(
         $data->candidateFingerprints,

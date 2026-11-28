@@ -71,16 +71,22 @@ class ResolveDeviceLockAction
       return [$byDevice, false];
     }
 
+    // Búsqueda por fingerprint index: solo aceptar si el lock encontrado ya tiene
+    // registrado el device_id actual entre sus candidates — mismo requisito que
+    // hardware. Sin esto, un fphwv2_ genérico compartido por varios modelos de
+    // teléfono haría que un dispositivo nuevo herede el perfil de otro.
     $fpMatch = !empty($candidates)
       ? DeviceFingerprintIndex::with('deviceLock.table')
         ->forCandidates($event->id, $candidates)
         ->first()
       : null;
 
-    if ($fpMatch?->deviceLock) {
+    if ($fpMatch?->deviceLock && $this->deviceIdKnownToLock($fpMatch->deviceLock, $deviceId, $candidates)) {
       return [$fpMatch->deviceLock, true];
     }
 
+    // hw_fingerprint directo: token opaco generado por el propio dispositivo.
+    // También requiere que el device_id sea conocido para el lock encontrado.
     $byHwFp = !empty($candidates)
       ? DeviceLock::with('table')
         ->forEvent($event->id)
@@ -88,9 +94,7 @@ class ResolveDeviceLockAction
         ->first()
       : null;
 
-    // hw_fingerprint es un token generado por el mismo dispositivo —
-    // si coincide con uno de los candidates que el cliente envía, es el mismo tlf.
-    if ($byHwFp) {
+    if ($byHwFp && $this->deviceIdKnownToLock($byHwFp, $deviceId, $candidates)) {
       return [$byHwFp, true];
     }
 
