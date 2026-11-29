@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\Route;
 |-------------------------------------------------------------
 */
 Route::get('/profiles', [ProfileController::class, 'index']);
-Route::get('/profile', [ProfileController::class, 'myProfile']);
-Route::get('/profile/reactions', [ProfileController::class, 'myReactions']);
-Route::post('/profile', [ProfileController::class, 'update'])->middleware('throttle:api.memories.interactions');
+Route::get('/profile', [ProfileController::class, 'myProfile'])->middleware('device.lock');
+Route::get('/profile/reactions', [ProfileController::class, 'myReactions'])->middleware('device.lock');
+Route::post('/profile', [ProfileController::class, 'update'])->middleware(['device.lock', 'throttle:api.memories.interactions']);
 Route::get('/profile/{id}/avatar', [ProfileController::class, 'avatar']);
 Route::get('/profile/{id}/cover', [ProfileController::class, 'cover']);
 Route::get('/profile/{id}/reactions', [ProfileController::class, 'reactions']);
