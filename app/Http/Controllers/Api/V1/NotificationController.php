@@ -70,7 +70,6 @@ class NotificationController extends Controller
     $deviceId = (string) $request->header('X-Device-Id', '');
     $actorKey = (string) $request->header('X-Actor-Key', '');
 
-    // Para notificaciones broadcast (checkin), marcarlas sin restricción de owner
     GuestNotification::where('id', $id)
       ->where(function ($q) use ($deviceId, $actorKey): void {
         $q->where('owner_device_id', 'broadcast')
@@ -88,15 +87,18 @@ class NotificationController extends Controller
     $actorKey = (string) $request->header('X-Actor-Key', '');
     $eventCode = (string) config('xv.default_event_code', 'XV-NATALIA');
 
-    // Marcar privadas
+    // Marcar privadas (reacciones y comentarios del dueño)
     GuestNotification::forEvent($eventCode)
       ->forOwner($deviceId, $actorKey)
       ->unread()
       ->update(['is_read' => true]);
 
-    // No marcar las broadcast como leídas globalmente — cada cliente las ve como unread
-    // hasta que abra el panel (se manejan solo en cliente)
+    GuestNotification::forEvent($eventCode)
+      ->where('owner_device_id', 'broadcast')
+      ->whereIn('type', ['checkin', 'memory'])
+      ->unread()
+      ->update(['is_read' => true]);
 
-    return $this->sendResponse([], 'Todas las notificaciones marcadas como leídas.');
+    return $this->sendResponse([], 'Todas las notificaciones marcadas como leidas.');
   }
 }
