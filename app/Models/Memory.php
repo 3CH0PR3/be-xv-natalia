@@ -278,10 +278,21 @@ class Memory extends Model
 
     if ($this->published_at !== null) {
       $minutesOld = (int) now()->diffInMinutes($this->published_at, false) * -1;
+
+      // Boost por recencia en tiempo real (fotos recién publicadas)
       if ($minutesOld <= 30) {
         $boost = 1000;
       } elseif ($minutesOld <= 120) {
         $boost = 200;
+      }
+
+      // Boost por recencia relativa dentro del evento (últimas 72 horas)
+      // Permite que fotos nuevas sin interacciones compitan con contenido antiguo acumulado.
+      // Escala de 50 (hace 3 días) a 150 (última hora), proporcional.
+      $hoursOld = $minutesOld / 60;
+      if ($hoursOld <= 72 && $minutesOld > 120) {
+        $recencyBoost = (int) max(0, 150 - ($hoursOld / 72 * 100));
+        $boost += $recencyBoost;
       }
     }
 

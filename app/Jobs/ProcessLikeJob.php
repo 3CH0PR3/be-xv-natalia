@@ -111,6 +111,10 @@ class ProcessLikeJob implements ShouldQueue
       } elseif ($minutesOld <= 120) {
         $boost = 200;
       }
+      $hoursOld = $minutesOld / 60;
+      if ($hoursOld <= 72 && $minutesOld > 120) {
+        $boost += (int) max(0, 150 - ($hoursOld / 72 * 100));
+      }
     }
     return $engagementScore + $boost;
   }
