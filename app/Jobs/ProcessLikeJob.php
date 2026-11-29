@@ -57,8 +57,8 @@ class ProcessLikeJob implements ShouldQueue
       'likes_count' => $likes,
       'fires_count' => $fires,
       'cheers_count' => $cheers,
-      'engagement_score' => $likes + $fires + $cheers + $memory->comments_count,
-      'hot_score' => $this->resolveHotScore($memory, $likes + $fires + $cheers + $memory->comments_count),
+      'engagement_score' => $likes + ($fires * 2) + ($cheers * 2) + ($memory->comments_count * 3),
+      'hot_score' => $this->resolveHotScore($memory, $likes + ($fires * 2) + ($cheers * 2) + ($memory->comments_count * 3)),
     ]);
 
     $this->forgetItem(EventKeys::memory($memory->external_id));

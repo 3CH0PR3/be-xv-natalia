@@ -252,7 +252,11 @@ class Memory extends Model
 
   public function recalculateEngagementScore(): void
   {
-    $this->engagement_score = $this->likes_count + $this->fires_count + $this->cheers_count + $this->comments_count;
+    // Ponderación: comentarios valen más que reacciones, fires/cheers más que likes
+    $this->engagement_score = $this->likes_count
+      + ($this->fires_count * 2)
+      + ($this->cheers_count * 2)
+      + ($this->comments_count * 3);
   }
 
   /**
