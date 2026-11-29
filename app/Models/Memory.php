@@ -176,14 +176,16 @@ class Memory extends Model
 
   public function scopeOwnedBy(Builder $query, ?string $deviceId, ?string $actorKey = null): Builder
   {
-    return $query->where(function (Builder $q) use ($deviceId, $actorKey): void {
-      if ($deviceId) {
-        $q->orWhere('owner_device_id', $deviceId);
-      }
-      if ($actorKey) {
-        $q->orWhere('owner_actor_key', $actorKey);
-      }
-    });
+    // Si hay actor_key, es el identificador canónico.
+    // No buscar por device_id para evitar mezclar memorias de personas
+    // que compartieron el mismo dispositivo físico.
+    if ($actorKey) {
+      return $query->where('owner_actor_key', $actorKey);
+    }
+    if ($deviceId) {
+      return $query->where('owner_device_id', $deviceId);
+    }
+    return $query;
   }
 
   public function scopeSearch(Builder $query, ?string $term): Builder

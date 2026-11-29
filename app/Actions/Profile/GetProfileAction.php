@@ -127,18 +127,20 @@ class GetProfileAction
 
     $memories = Memory::forEvent($lock->event_id)
       ->where(function (Builder $q) use ($lock): void {
-        $q->where('device_lock_id', $lock->id)
-          ->orWhere(function (Builder $sub) use ($lock): void {
-            if ($lock->actor_key) {
-              $sub->orWhere('owner_actor_key', $lock->actor_key);
-            }
-            if ($lock->device_id) {
-              $sub->orWhere('owner_device_id', $lock->device_id);
-            }
-            if ($lock->guest_name) {
-              $sub->orWhere('guest_name', $lock->guest_name);
-            }
-          });
+        $q->where('device_lock_id', $lock->id);
+        // Si el lock tiene actor_key, es el identificador canónico — NO buscar por device_id
+        // para evitar mezclar memorias de distintas personas que compartieron el mismo dispositivo.
+        if ($lock->actor_key) {
+          $q->orWhere('owner_actor_key', $lock->actor_key);
+        } else {
+          // Sin actor_key: fallback a device_id y nombre
+          if ($lock->device_id) {
+            $q->orWhere('owner_device_id', $lock->device_id);
+          }
+          if ($lock->guest_name) {
+            $q->orWhere('guest_name', $lock->guest_name);
+          }
+        }
       })
       ->where('status', Memory::STATUS_APPROVED)
       ->with(['mediaItems', 'reactions'])
@@ -200,14 +202,16 @@ class GetProfileAction
 
     $memories = Memory::forEvent($memory->event_id)
       ->where(function (Builder $q) use ($memory): void {
-        if ($memory->guest_name) {
-          $q->orWhere('guest_name', $memory->guest_name);
-        }
+        // Si hay actor_key, es el identificador canónico — no mezclar por device_id
         if ($memory->owner_actor_key) {
-          $q->orWhere('owner_actor_key', $memory->owner_actor_key);
-        }
-        if ($memory->owner_device_id) {
-          $q->orWhere('owner_device_id', $memory->owner_device_id);
+          $q->where('owner_actor_key', $memory->owner_actor_key);
+        } else {
+          if ($memory->owner_device_id) {
+            $q->orWhere('owner_device_id', $memory->owner_device_id);
+          }
+          if ($memory->guest_name) {
+            $q->orWhere('guest_name', $memory->guest_name);
+          }
         }
       })
       ->where('status', Memory::STATUS_APPROVED)

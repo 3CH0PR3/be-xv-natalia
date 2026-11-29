@@ -38,7 +38,18 @@ class ListMemoriesAction
     $paginator = Memory::forEvent($eventId)
       ->withWallRelations($viewer->actorKey, $viewer->deviceId)
       ->filterStatus($filter->status, $filter->includeAllStatuses)
-      ->when($filter->ownerDeviceId, fn ($q) => $q->ownedBy($filter->ownerDeviceId))
+      ->when(
+        $filter->ownerActorKey || $filter->ownerDeviceId,
+        function ($q) use ($filter): void {
+          // actor_key tiene prioridad — evita mezclar memorias de personas
+          // que compartieron el mismo dispositivo físico.
+          if ($filter->ownerActorKey) {
+            $q->ownedBy(null, $filter->ownerActorKey);
+          } else {
+            $q->ownedBy($filter->ownerDeviceId);
+          }
+        }
+      )
       ->filterCategory($filter->category)
       ->search($filter->search)
       ->hotRanked()
