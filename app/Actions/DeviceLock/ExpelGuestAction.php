@@ -42,6 +42,15 @@ class ExpelGuestAction
         'locked_at' => null,
       ]);
 
+      // Registrar auditoría de expulsión
+      try {
+        \App\Models\DeviceLockAuditLog::record($lock, 'expelled', [
+          'table_id'   => $table->id,
+          'table_code' => $table->code,
+          'reason'     => 'moderation_expel',
+        ], 'moderator');
+      } catch (\Throwable) {}
+
       DB::afterCommit(static function () use ($expelledDeviceId, $table): void {
         broadcast(new GuestExpelled($expelledDeviceId, $table->code));
       });

@@ -52,6 +52,7 @@ class GetProfileReactionsAction
       'comments.commentLikes',
     ];
 
+    // Reacciones enviadas por el perfil (lo que YO hice sobre memorias de otros)
     $postReactions = MemoryReaction::query()
       ->whereHas('memory', fn (Builder $q) => $q->forEvent($event->id)->where('status', Memory::STATUS_APPROVED))
       ->where(function (Builder $q) use ($actorKey, $deviceId): void {
@@ -60,6 +61,32 @@ class GetProfileReactionsAction
         }
         if ($deviceId) {
           $q->orWhere('device_id', $deviceId);
+        }
+      })
+      ->with(array_map(fn (string $rel): string => "memory.{$rel}", $memoryRelations))
+      ->get();
+
+    // Reacciones recibidas: lo que OTROS hicieron sobre las memorias del perfil
+    $receivedReactions = MemoryReaction::query()
+      ->whereHas('memory', function (Builder $q) use ($event, $actorKey, $lockId): void {
+        $q->forEvent($event->id)
+          ->where('status', Memory::STATUS_APPROVED)
+          ->where(function (Builder $sub) use ($actorKey, $lockId): void {
+            if ($actorKey) {
+              $sub->orWhere('owner_actor_key', $actorKey);
+            }
+            if ($lockId) {
+              $sub->orWhere('device_lock_id', $lockId);
+            }
+          });
+      })
+      // Excluir las propias (ya están en $postReactions)
+      ->where(function (Builder $q) use ($actorKey, $deviceId): void {
+        if ($actorKey) {
+          $q->where('actor_key', '!=', $actorKey);
+        }
+        if ($deviceId) {
+          $q->where('device_id', '!=', $deviceId);
         }
       })
       ->with(array_map(fn (string $rel): string => "memory.{$rel}", $memoryRelations))
@@ -170,7 +197,40 @@ class GetProfileReactionsAction
       ];
     }
 
-    foreach ($commentLikes as $like) {
+    // Reacciones recibidas: lo que otros hicieron sobre mis memorias
+    foreach ($receivedReactions as $reaction) {
+      $mem = $reaction->memory;
+      $resolvedMem = $resolveMemory($mem);
+      if (!$mem || !$resolvedMem) {
+        continue;
+      }
+      $preview = $resolvePreviewMedia($resolvedMem, $mem);
+      $meta = $reactionMeta[$reaction->choice] ?? $reactionMeta['likes'];
+      $ts = $reaction->created_at?->getTimestamp() ?? 0;
+
+      $entries[] = [
+        'sortTimestamp' => $ts,
+        'sortId' => $reaction->id,
+        'item' => [
+          'id' => 'recv-react-' . $reaction->id,
+          'choice' => $reaction->choice,
+          'reactionLabel' => $meta['label'],
+          'emoji' => $meta['emoji'],
+          'targetType' => 'received_reaction',
+          'isAlbum' => $preview['isAlbum'],
+          'author' => $reaction->actor_key ?: 'Alguien',
+          'actorName' => $this->resolveActorName($reaction->actor_key, $reaction->device_id, $event->id),
+          'targetAuthor' => $actorDisplayName,
+          'commentId' => null,
+          'excerpt' => $resolvedMem['caption'] ?: ($preview['isAlbum'] ? 'Álbum compartido' : 'Recuerdo compartido'),
+          'mediaUrl' => $preview['mediaUrl'],
+          'mediaType' => $preview['mediaType'],
+          'createdAt' => optional($reaction->created_at)->toIso8601String(),
+          'memoryId' => $mem->external_id,
+          'memory' => $resolvedMem,
+        ],
+      ];
+    }
       $comment = $like->comment;
       $mem = $comment?->memory;
       $resolvedMem = $resolveMemory($mem);
@@ -370,5 +430,24 @@ class GetProfileReactionsAction
         'hasMore' => false,
       ],
     ];
+  }
+
+  private function resolveActorName(?string $actorKey, ?string $deviceId, int|string $eventId): string
+  {
+    if (!$actorKey && !$deviceId) {
+      return 'Alguien';
+    }
+    $lock = DeviceLock::query()
+      ->where(function (Builder $q) use ($actorKey, $deviceId): void {
+        if ($actorKey) {
+          $q->orWhere('actor_key', $actorKey);
+        }
+        if ($deviceId) {
+          $q->orWhere('device_id', $deviceId);
+        }
+      })
+      ->value('guest_name');
+
+    return $lock ?: 'Alguien';
   }
 }
