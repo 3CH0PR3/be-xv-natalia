@@ -20,6 +20,8 @@ class MemoryReactionUpdated implements ShouldBroadcastNow
     public readonly string $actorKey,
     public readonly string $choice,
     public readonly ?string $deviceId = null,
+    public readonly ?string $ownerActorKey = null,
+    public readonly ?string $ownerDeviceId = null,
   ) {}
 
   public function broadcastOn(): array

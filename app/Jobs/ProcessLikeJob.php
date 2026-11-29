@@ -75,7 +75,9 @@ class ProcessLikeJob implements ShouldQueue
         $cheers,
         $this->actorKey,
         $this->choice,
-        $this->deviceId
+        $this->deviceId,
+        (string) ($memory->owner_actor_key ?? ''),
+        (string) ($memory->owner_device_id ?? ''),
       ));
 
       // Notificación al dueño del recuerdo

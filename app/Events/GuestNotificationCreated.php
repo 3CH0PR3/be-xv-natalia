@@ -27,4 +27,16 @@ class GuestNotificationCreated implements ShouldBroadcastNow
   {
     return 'guest.notification';
   }
+
+  public function broadcastWith(): array
+  {
+    return [
+      'ownerDeviceId' => $this->ownerDeviceId,
+      'ownerActorKey' => $this->ownerActorKey,
+      'notification'  => array_merge($this->notification, [
+        'ownerDeviceId' => $this->ownerDeviceId,
+        'ownerActorKey' => $this->ownerActorKey,
+      ]),
+    ];
+  }
 }
