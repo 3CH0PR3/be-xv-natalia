@@ -58,6 +58,8 @@ class MemoryResource extends JsonResource
         : [],
       'timestampMs' => $this->timestamp_ms,
       'createdAt' => optional($this->created_at)->toIso8601String(),
+      'publishedAt' => optional($this->published_at)->toIso8601String(),
+      'hotScore' => (int) ($this->hot_score ?? 0),
       'isEdited' => (bool) $this->caption_edited_at,
       'captionEditedAt' => optional($this->caption_edited_at)->toIso8601String(),
     ];
