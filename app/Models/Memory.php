@@ -73,7 +73,23 @@ class Memory extends Model
 
   public function getResolvedGuestNameAttribute(): string
   {
-    return $this->deviceLock?->guest_name ?? $this->guest_name ?? '';
+    // Si el lock cargado coincide con el owner_actor_key, usarlo
+    if ($this->deviceLock && $this->owner_actor_key
+      && $this->deviceLock->actor_key === $this->owner_actor_key) {
+      return $this->deviceLock->guest_name ?? $this->guest_name ?? '';
+    }
+
+    // Si hay guest_name guardado en la memoria, es la fuente más confiable
+    if (!empty($this->guest_name)) {
+      return $this->guest_name;
+    }
+
+    // Fallback al lock si existe
+    if ($this->deviceLock?->guest_name) {
+      return $this->deviceLock->guest_name;
+    }
+
+    return '';
   }
 
   public function getResolvedAvatarUrlAttribute(): ?string
