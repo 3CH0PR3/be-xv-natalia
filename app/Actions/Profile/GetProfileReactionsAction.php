@@ -231,6 +231,8 @@ class GetProfileReactionsAction
         ],
       ];
     }
+
+    foreach ($commentLikes as $like) {
       $comment = $like->comment;
       $mem = $comment?->memory;
       $resolvedMem = $resolveMemory($mem);
