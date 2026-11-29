@@ -16,6 +16,7 @@ class GuestNotification extends Model
     'type',
     'actor_name',
     'actor_key',
+    'actor_avatar_url',
     'memory_external_id',
     'memory_caption',
     'media_thumb_url',

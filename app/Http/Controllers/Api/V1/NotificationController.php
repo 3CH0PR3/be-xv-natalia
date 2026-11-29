@@ -27,6 +27,7 @@ class NotificationController extends Controller
       'type'             => $n->type,
       'actorName'        => $n->actor_name,
       'actorKey'         => $n->actor_key,
+      'actorAvatarUrl'   => $n->actor_avatar_url ?? '',
       'memoryExternalId' => $n->memory_external_id,
       'memoryCaption'    => $n->memory_caption,
       'mediaThumbUrl'    => $n->media_thumb_url,
@@ -43,10 +44,10 @@ class NotificationController extends Controller
       ->limit(40)
       ->get();
 
-    // Globales: checkins de nuevos invitados (broadcast a todos)
+    // Globales: checkins y publicaciones nuevas (broadcast a todos)
     $global = GuestNotification::forEvent($eventCode)
       ->where('owner_device_id', 'broadcast')
-      ->where('type', 'checkin')
+      ->whereIn('type', ['checkin', 'memory'])
       ->orderByDesc('created_at')
       ->limit(20)
       ->get();

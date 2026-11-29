@@ -148,6 +148,29 @@ class CreateMemoryAction
         } catch (\Throwable) {
         }
 
+        // Notificación broadcast de publicación nueva
+        try {
+          $mediaCount = $freshMemory->mediaItems?->count() ?? 1;
+          $isVideo    = ($freshMemory->media_type === 'video')
+            || ($freshMemory->mediaItems?->first()?->media_type === 'video');
+
+          $extra = match (true) {
+            $mediaCount > 2  => 'album',
+            $isVideo         => 'video',
+            default          => 'photo',
+          };
+
+          app(\App\Actions\Notification\CreateGuestNotificationAction::class)->execute(
+            type: 'memory',
+            memory: $freshMemory,
+            actorName: (string) ($freshMemory->guest_name ?? 'Alguien'),
+            actorKey: (string) ($freshMemory->owner_actor_key ?? ''),
+            actorDeviceId: (string) ($freshMemory->owner_device_id ?? ''),
+            extra: $extra,
+          );
+        } catch (\Throwable) {
+        }
+
         ProcessMemoryJob::dispatch($freshMemory->id, false);
       });
 

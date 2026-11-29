@@ -143,34 +143,44 @@ class CheckinGuestAction
       $this->syncFingerprints->execute($lock, $candidatesToSync);
 
       DB::afterCommit(static function () use ($event, $lock, $lockedTable): void {
+        // Resolver avatar del actor una sola vez
+        $avatarUrl = '';
+        try {
+          $avatarPath = $lock->avatar_path ?? null;
+          if ($avatarPath) {
+            $disk = config('xv.media_disk', 'public');
+            $avatarUrl = \Illuminate\Support\Facades\Storage::disk($disk)->url($avatarPath);
+          }
+        } catch (\Throwable) {}
+
         try {
           $tables = EventTable::with('deviceLocks')->forEvent($event->id)->ordered()->get();
           $payload = EventTableResource::collection($tables)->resolve();
           ProcessTableOccupancyJob::dispatch($event->id, $payload);
           broadcast(new TablesUpdated($event->code, $payload));
-          // Notificar a todos los invitados del evento que alguien llegó
           broadcast(new GuestCheckedIn(
             $event->code,
             $lock->guest_name,
             $lockedTable->code,
             $lock->actor_key,
+            $avatarUrl,
           ));
         } catch (\Throwable $e) {
           report($e);
         }
 
-        // Persistir la notificación de checkin en BD para que aparezca
-        // en el historial de todos los invitados que ya estaban conectados
+        // Persistir la notificación de checkin en BD
         try {
           \App\Models\GuestNotification::create([
-            'event_code'      => $event->code,
-            'owner_device_id' => 'broadcast',   // destinatario global
-            'owner_actor_key' => 'broadcast',
-            'type'            => 'checkin',
-            'actor_name'      => $lock->guest_name,
-            'actor_key'       => $lock->actor_key,
-            'extra'           => $lockedTable->code,
-            'is_read'         => false,
+            'event_code'       => $event->code,
+            'owner_device_id'  => 'broadcast',
+            'owner_actor_key'  => 'broadcast',
+            'type'             => 'checkin',
+            'actor_name'       => $lock->guest_name,
+            'actor_key'        => $lock->actor_key,
+            'actor_avatar_url' => $avatarUrl,
+            'extra'            => $lockedTable->code,
+            'is_read'          => false,
           ]);
         } catch (\Throwable) {}
       });

@@ -16,6 +16,7 @@ class GuestCheckedIn implements ShouldBroadcastNow
     public readonly string $guestName,
     public readonly string $tableCode,
     public readonly string $actorKey,
+    public readonly string $actorAvatarUrl = '',
   ) {}
 
   public function broadcastOn(): array
