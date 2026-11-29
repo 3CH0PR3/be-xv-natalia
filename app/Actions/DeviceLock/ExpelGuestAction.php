@@ -2,6 +2,7 @@
 
 namespace App\Actions\DeviceLock;
 
+use App\Actions\Moderation\RotateCacheBustTokenAction;
 use App\DTOs\DeviceLock\ExpelGuestData;
 use App\Events\GuestExpelled;
 use App\Events\TablesUpdated;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 
 class ExpelGuestAction
 {
+  public function __construct(private RotateCacheBustTokenAction $rotateCacheBust) {}
   public function execute(Event $event, ExpelGuestData $data): Collection
   {
     $table = EventTable::forEvent($event->id)
@@ -44,6 +46,13 @@ class ExpelGuestAction
         broadcast(new GuestExpelled($expelledDeviceId, $table->code));
       });
     });
+
+    // Rotar cache-bust para que el dispositivo expulsado limpie su sesión local al recargar
+    try {
+      $this->rotateCacheBust->execute($event);
+    } catch (\Throwable $e) {
+      report($e);
+    }
 
     $tables = EventTable::with('deviceLocks')->forEvent($event->id)->ordered()->get();
     try {
