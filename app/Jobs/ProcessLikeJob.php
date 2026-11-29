@@ -58,6 +58,7 @@ class ProcessLikeJob implements ShouldQueue
       'fires_count' => $fires,
       'cheers_count' => $cheers,
       'engagement_score' => $likes + $fires + $cheers + $memory->comments_count,
+      'hot_score' => $this->resolveHotScore($memory, $likes + $fires + $cheers + $memory->comments_count),
     ]);
 
     $this->forgetItem(EventKeys::memory($memory->external_id));
@@ -96,5 +97,19 @@ class ProcessLikeJob implements ShouldQueue
     Log::error("ProcessLikeJob failed for memory #{$this->memoryId}: " . $exception->getMessage(), [
       'exception' => $exception,
     ]);
+  }
+
+  private function resolveHotScore(Memory $memory, int $engagementScore): int
+  {
+    $boost = 0;
+    if ($memory->published_at !== null) {
+      $minutesOld = (int) now()->diffInMinutes($memory->published_at, false) * -1;
+      if ($minutesOld <= 30) {
+        $boost = 1000;
+      } elseif ($minutesOld <= 120) {
+        $boost = 200;
+      }
+    }
+    return $engagementScore + $boost;
   }
 }

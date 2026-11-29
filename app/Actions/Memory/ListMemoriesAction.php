@@ -41,7 +41,7 @@ class ListMemoriesAction
       ->when($filter->ownerDeviceId, fn ($q) => $q->ownedBy($filter->ownerDeviceId))
       ->filterCategory($filter->category)
       ->search($filter->search)
-      ->mostEngaged()
+      ->hotRanked()
       ->cursorPaginate(
         $filter->perPage,
         ['memories.*'],

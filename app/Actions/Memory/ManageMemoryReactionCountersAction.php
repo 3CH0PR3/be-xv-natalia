@@ -99,10 +99,29 @@ final readonly class ManageMemoryReactionCountersAction
         $memoryId = (string) $id;
         $counts = $this->getCounts($memoryId);
 
+        $engagementScore = $counts['likes'] + $counts['fires'] + $counts['cheers'];
+
+        // Recuperar published_at para calcular el boost temporal.
+        $publishedAt = Memory::where('id', $memoryId)->value('published_at');
+        $boost = 0;
+        if ($publishedAt) {
+          $minutesOld = (int) now()->diffInMinutes($publishedAt, false) * -1;
+          if ($minutesOld <= 30) {
+            $boost = 1000;
+          } elseif ($minutesOld <= 120) {
+            $boost = 200;
+          }
+        }
+
         Memory::where('id', $memoryId)->update([
           'likes_count' => $counts['likes'],
           'fires_count' => $counts['fires'],
           'cheers_count' => $counts['cheers'],
+          // engagement_score incluye comentarios; los contadores de reacciones no incluyen
+          // comments_count — lo preservamos sumando solo las reacciones y dejando que
+          // el observer/job lo sume cuando toque. Por ahora actualizamos el partial.
+          'engagement_score' => $engagementScore,
+          'hot_score' => $engagementScore + $boost,
         ]);
 
         Redis::sRem(self::DIRTY_SET, $id);

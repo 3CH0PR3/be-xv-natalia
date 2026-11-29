@@ -22,7 +22,18 @@ class UpdateMemoryStatusAction
 
     return DB::transaction(function () use ($externalId, $targetStatus): Memory {
       $memory = Memory::with('event')->where('external_id', $externalId)->lockForUpdate()->firstOrFail();
-      $memory->update(['status' => $targetStatus]);
+
+      $updateData = ['status' => $targetStatus];
+
+      // Al aprobar, fijar published_at (si aún no tiene) y hot_score inicial.
+      if ($targetStatus === Memory::STATUS_APPROVED) {
+        if ($memory->published_at === null) {
+          $updateData['published_at'] = now();
+        }
+        $updateData['hot_score'] = 1000 + (int) ($memory->engagement_score ?? 0);
+      }
+
+      $memory->update($updateData);
       $fresh = $memory->fresh(['mediaItems', 'reactions', 'comments.commentLikes']);
 
       DB::afterCommit(static function () use ($memory, $fresh): void {

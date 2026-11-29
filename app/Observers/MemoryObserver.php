@@ -30,6 +30,13 @@ class MemoryObserver
     if (!$memory->moment_tag) {
       $memory->moment_tag = 'Fiesta en Vivo';
     }
+
+    // Fotos nuevas arrancan con hot_score = 1000 para garantizar visibilidad inmediata.
+    // ManageMemoryReactionCountersAction.syncDirtyCounters recalcula con boost temporal.
+    if ($memory->status === Memory::STATUS_APPROVED) {
+      $memory->published_at = $memory->published_at ?? now();
+      $memory->hot_score = 1000 + (int) ($memory->engagement_score ?? 0);
+    }
   }
 
   public function created(Memory $memory): void

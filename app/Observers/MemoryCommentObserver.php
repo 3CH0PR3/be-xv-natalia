@@ -43,14 +43,26 @@ class MemoryCommentObserver
   private function recountComments(int|string $memoryId): void
   {
     $exactCount = MemoryComment::where('memory_id', $memoryId)->count();
-    $memory = Memory::whereKey($memoryId)->first(['id', 'likes_count', 'fires_count', 'cheers_count']);
+    $memory = Memory::whereKey($memoryId)->first(['id', 'likes_count', 'fires_count', 'cheers_count', 'published_at']);
     if (!$memory) {
       return;
     }
     $score = ($memory->likes_count ?? 0) + ($memory->fires_count ?? 0) + ($memory->cheers_count ?? 0) + $exactCount;
+
+    $boost = 0;
+    if ($memory->published_at !== null) {
+      $minutesOld = (int) now()->diffInMinutes($memory->published_at, false) * -1;
+      if ($minutesOld <= 30) {
+        $boost = 1000;
+      } elseif ($minutesOld <= 120) {
+        $boost = 200;
+      }
+    }
+
     Memory::whereKey($memoryId)->update([
       'comments_count' => $exactCount,
       'engagement_score' => $score,
+      'hot_score' => $score + $boost,
     ]);
   }
 }

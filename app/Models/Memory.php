@@ -33,12 +33,14 @@ class Memory extends Model
     'caption_edited_at',
     'media_type',
     'status',
+    'published_at',
     'likes_count',
     'fires_count',
     'cheers_count',
     'comments_count',
     'shares_count',
     'engagement_score',
+    'hot_score',
     'timestamp_ms',
   ];
 
@@ -51,8 +53,10 @@ class Memory extends Model
       'comments_count' => 'integer',
       'shares_count' => 'integer',
       'engagement_score' => 'integer',
+      'hot_score' => 'integer',
       'timestamp_ms' => 'integer',
       'caption_edited_at' => 'datetime',
+      'published_at' => 'datetime',
     ];
   }
 
@@ -218,15 +222,71 @@ class Memory extends Model
 
   public function scopeMostEngaged(Builder $query): Builder
   {
-    // engagement_score es una columna real (likes+fires+cheers+comments) mantenida
-    // por ProcessLikeJob y MemoryCommentObserver. Al ser columna real el cursor
-    // de Laravel puede serializar/deserializar las 3 columnas correctamente.
-    return $query->orderByDesc('engagement_score')->orderByDesc('created_at')->orderByDesc('id');
+    // Alias de hotRanked — mantenido por compatibilidad.
+    return $query->hotRanked();
+  }
+
+  /**
+   * Ordena el feed por hot_score DESC, published_at DESC, id DESC.
+   *
+   * hot_score es una columna real (INTEGER) mantenida por:
+   *   - CreateMemoryAction    → memoria nueva: hot_score = 1000
+   *   - ManageMemoryReactionCountersAction.syncDirtyCounters
+   *                           → recalcula con boost temporal según published_at
+   *
+   * Al ser columna real, el cursor de Laravel funciona correctamente
+   * con cursorPaginate().
+   *
+   * Dentro de un mismo hot_score, se desempata con published_at DESC
+   * (fotos más recientes primero) y luego por id DESC.
+   */
+  public function scopeHotRanked(Builder $query): Builder
+  {
+    return $query
+      ->orderByDesc('hot_score')
+      ->orderByDesc('published_at')
+      ->orderByDesc('id');
   }
 
   public function recalculateEngagementScore(): void
   {
     $this->engagement_score = $this->likes_count + $this->fires_count + $this->cheers_count + $this->comments_count;
+  }
+
+  /**
+   * Recalcula hot_score teniendo en cuenta published_at.
+   *
+   * Llama esto después de recalculateEngagementScore() cuando el score
+   * base ya fue actualizado.
+   *
+   * Boost temporal (se aplica mientras el score no supere el umbral por sus
+   * propias interacciones):
+   *   ≤ 30 min  → +1000
+   *   ≤ 120 min → +200
+   *   > 120 min → +0 (el engagement_score habla por sí solo)
+   */
+  public function recalculateHotScore(): void
+  {
+    $base = $this->engagement_score;
+    $boost = 0;
+
+    if ($this->published_at !== null) {
+      $minutesOld = (int) now()->diffInMinutes($this->published_at, false) * -1;
+      if ($minutesOld <= 30) {
+        $boost = 1000;
+      } elseif ($minutesOld <= 120) {
+        $boost = 200;
+      }
+    }
+
+    $this->hot_score = $base + $boost;
+  }
+
+  public function touchPublishedAt(): void
+  {
+    if ($this->published_at === null && $this->status === self::STATUS_APPROVED) {
+      $this->published_at = now();
+    }
   }
 
   public function scopeWithWallRelations(Builder $query, ?string $viewerActorKey = null, ?string $viewerDeviceId = null): Builder
