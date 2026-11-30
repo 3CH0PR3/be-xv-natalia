@@ -158,32 +158,35 @@ class CheckinGuestAction
           $payload = EventTableResource::collection($tables)->resolve();
           ProcessTableOccupancyJob::dispatch($event->id, $payload);
           broadcast(new TablesUpdated($event->code, $payload));
+
+          // Persistir la notificación ANTES del broadcast para incluir su id real
+          $notificationId = '';
+          try {
+            $notification = \App\Models\GuestNotification::create([
+              'event_code'       => $event->code,
+              'owner_device_id'  => 'broadcast',
+              'owner_actor_key'  => 'broadcast',
+              'type'             => 'checkin',
+              'actor_name'       => $lock->guest_name,
+              'actor_key'        => $lock->actor_key,
+              'actor_avatar_url' => $avatarUrl,
+              'extra'            => $lockedTable->code,
+              'is_read'          => false,
+            ]);
+            $notificationId = (string) $notification->id;
+          } catch (\Throwable) {}
+
           broadcast(new GuestCheckedIn(
             $event->code,
             $lock->guest_name,
             $lockedTable->code,
             $lock->actor_key,
             $avatarUrl,
+            $notificationId,
           ));
         } catch (\Throwable $e) {
           report($e);
         }
-
-        // Persistir la notificación de checkin en BD
-        try {
-          \App\Models\GuestNotification::create([
-            'event_code'       => $event->code,
-            'owner_device_id'  => 'broadcast',
-            'owner_actor_key'  => 'broadcast',
-            'type'             => 'checkin',
-            'actor_name'       => $lock->guest_name,
-            'actor_key'        => $lock->actor_key,
-            'actor_avatar_url' => $avatarUrl,
-            'extra'            => $lockedTable->code,
-            'is_read'          => false,
-          ]);
-        } catch (\Throwable) {}
-      });
 
       return $lock->fresh(['table']);
     });

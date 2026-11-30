@@ -17,6 +17,7 @@ class GuestCheckedIn implements ShouldBroadcastNow
     public readonly string $tableCode,
     public readonly string $actorKey,
     public readonly string $actorAvatarUrl = '',
+    public readonly string $notificationId = '',
   ) {}
 
   public function broadcastOn(): array
@@ -27,5 +28,16 @@ class GuestCheckedIn implements ShouldBroadcastNow
   public function broadcastAs(): string
   {
     return 'guest.checked_in';
+  }
+
+  public function broadcastWith(): array
+  {
+    return [
+      'guestName'      => $this->guestName,
+      'tableCode'      => $this->tableCode,
+      'actorKey'       => $this->actorKey,
+      'actorAvatarUrl' => $this->actorAvatarUrl,
+      'id'             => $this->notificationId,
+    ];
   }
 }

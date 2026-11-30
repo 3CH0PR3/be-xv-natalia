@@ -45,12 +45,14 @@ class NotificationController extends Controller
       ->get();
 
     // Globales: checkins y publicaciones nuevas (broadcast a todos)
+    // Se devuelven siempre como no leídas — el estado de lectura es local por dispositivo
     $global = GuestNotification::forEvent($eventCode)
       ->where('owner_device_id', 'broadcast')
       ->whereIn('type', ['checkin', 'memory'])
       ->orderByDesc('created_at')
       ->limit(20)
-      ->get();
+      ->get()
+      ->map(fn ($n) => tap($n, fn ($x) => $x->is_read = false));
 
     $notifications = $private->merge($global)
       ->sortByDesc('created_at')
@@ -87,15 +89,12 @@ class NotificationController extends Controller
     $actorKey = (string) $request->header('X-Actor-Key', '');
     $eventCode = (string) config('xv.default_event_code', 'XV-NATALIA');
 
-    // Marcar privadas (reacciones y comentarios del dueño)
+    // Solo marcar como leídas las notificaciones privadas del dueño (reacciones y comentarios).
+    // Las broadcast (checkin/memory) son globales — no se tocan en el backend
+    // para evitar que un dispositivo las marque leídas para todos los demás.
     GuestNotification::forEvent($eventCode)
       ->forOwner($deviceId, $actorKey)
-      ->unread()
-      ->update(['is_read' => true]);
-
-    GuestNotification::forEvent($eventCode)
-      ->where('owner_device_id', 'broadcast')
-      ->whereIn('type', ['checkin', 'memory'])
+      ->whereIn('type', ['reaction', 'comment'])
       ->unread()
       ->update(['is_read' => true]);
 
