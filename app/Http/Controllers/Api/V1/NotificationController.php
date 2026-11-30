@@ -19,7 +19,20 @@ class NotificationController extends Controller
     $eventCode = (string) config('xv.default_event_code', 'XV-NATALIA');
 
     if (!$deviceId && !$actorKey) {
-      return $this->sendResponse(['notifications' => [], 'unread' => 0], 'Sin notificaciones.');
+      // Sin credenciales solo devolvemos las notificaciones broadcast globales
+      $global = GuestNotification::forEvent($eventCode)
+        ->where('owner_device_id', 'broadcast')
+        ->whereIn('type', ['checkin', 'memory'])
+        ->orderByDesc('created_at')
+        ->limit(20)
+        ->get()
+        ->map(fn ($n) => tap($n, fn ($x) => $x->is_read = false));
+
+      $notifications = $global->map($mapper)->values();
+      return $this->sendResponse(
+        ['notifications' => $notifications->all(), 'unread' => 0],
+        'Notificaciones globales.'
+      );
     }
 
     $mapper = static fn ($n) => [
