@@ -32,6 +32,11 @@ final readonly class CreateGuestNotificationAction
     // Para notificaciones de publicación nueva → broadcast global
     $isBroadcast = ($type === 'memory');
 
+    // Si la memoria no tiene owner_device_id, buscarlo desde el device_lock
+    if (!$isBroadcast && !$ownerDeviceId && $ownerActorKey) {
+      $ownerDeviceId = (string) (DeviceLock::where('actor_key', $ownerActorKey)->value('device_id') ?? '');
+    }
+
     if (!$isBroadcast) {
       // No notificar al propio autor en reacciones/comentarios
       if ($actorKey === $ownerActorKey || $actorDeviceId === $ownerDeviceId) {
