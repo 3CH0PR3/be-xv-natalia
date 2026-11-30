@@ -187,6 +187,7 @@ class CheckinGuestAction
         } catch (\Throwable $e) {
           report($e);
         }
+      });
 
       return $lock->fresh(['table']);
     });

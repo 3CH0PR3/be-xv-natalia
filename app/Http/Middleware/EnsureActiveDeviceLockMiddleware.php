@@ -80,19 +80,26 @@ class EnsureActiveDeviceLockMiddleware
       }
       $slug = Str::slug($guestName);
       $devDeviceId = $deviceId !== '' ? $deviceId : 'dev_local_desktop';
-      $activeLock = DeviceLock::firstOrCreate(
-        [
-          'event_id' => $event->id,
-          'device_id' => $devDeviceId,
-        ],
-        [
-          'event_table_id' => $fallbackTable?->id,
-          'guest_name' => $guestName,
-          'guest_name_slug' => $slug,
-          'actor_key' => "mesa-01__{$slug}",
-          'locked_at' => now(),
-        ]
-      );
+      try {
+        $activeLock = DeviceLock::firstOrCreate(
+          [
+            'event_id' => $event->id,
+            'device_id' => $devDeviceId,
+          ],
+          [
+            'event_table_id' => $fallbackTable?->id,
+            'guest_name' => $guestName,
+            'guest_name_slug' => $slug,
+            'actor_key' => "mesa-01__{$slug}",
+            'locked_at' => now(),
+          ]
+        );
+      } catch (\Illuminate\Database\QueryException $e) {
+        // Duplicate entry — el lock ya existe, buscarlo directamente
+        $activeLock = DeviceLock::forEvent($event->id)
+          ->byDeviceId($devDeviceId)
+          ->first();
+      }
     }
 
     if (!$activeLock) {
