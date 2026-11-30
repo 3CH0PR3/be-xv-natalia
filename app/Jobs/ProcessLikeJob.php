@@ -79,8 +79,11 @@ class ProcessLikeJob implements ShouldQueue
         (string) ($memory->owner_actor_key ?? ''),
         (string) ($memory->owner_device_id ?? ''),
       ));
+    }
 
-      // Notificación al dueño del recuerdo
+    // Notificación al dueño — siempre, independiente del broadcast WS
+    // Solo cuando hay una reacción activa (no al quitar la reacción)
+    if (!empty($this->choice)) {
       try {
         app(CreateGuestNotificationAction::class)->execute(
           type: 'reaction',
