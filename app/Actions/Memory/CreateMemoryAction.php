@@ -43,9 +43,6 @@ class CreateMemoryAction
             if ($data->ownerDeviceId) {
               $q->orWhere('device_id', $data->ownerDeviceId);
             }
-            if ($data->guestName) {
-              $q->orWhere('guest_name', $data->guestName);
-            }
           })
           ->first();
         $deviceLockId = $deviceLock?->id;
