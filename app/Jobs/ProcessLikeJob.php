@@ -93,7 +93,9 @@ class ProcessLikeJob implements ShouldQueue
           actorDeviceId: (string) ($this->deviceId ?? ''),
           extra: $this->choice,
         );
-      } catch (\Throwable) {}
+      } catch (\Throwable $e) {
+        Log::warning("[ProcessLikeJob] No se pudo crear notificacion para memory#{$this->memoryId}: ".$e->getMessage());
+      }
     }
   }
 

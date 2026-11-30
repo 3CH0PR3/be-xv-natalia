@@ -108,14 +108,14 @@ final readonly class CreateGuestNotificationAction
       })
       ->whereNotNull('avatar_path')
       ->latest('id')
-      ->first(['avatar_path', 'disk']);
+      ->first(['avatar_path']);
 
     if (!$lock?->avatar_path) {
       return '';
     }
 
     try {
-      $disk = $lock->disk ?: config('xv.media_disk', 'public');
+      $disk = config('xv.media_disk', 'public');
       return \Illuminate\Support\Facades\Storage::disk($disk)->url($lock->avatar_path);
     } catch (\Throwable) {
       return '';

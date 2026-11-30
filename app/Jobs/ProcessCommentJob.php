@@ -67,7 +67,9 @@ class ProcessCommentJob implements ShouldQueue
         actorDeviceId: (string) ($comment->deviceLock?->device_id ?? ''),
         extra: mb_strimwidth((string) ($comment->body ?? ''), 0, 120),
       );
-    } catch (\Throwable) {}
+    } catch (\Throwable $e) {
+      Log::warning("[ProcessCommentJob] No se pudo crear notificacion para comment#{$this->commentId}: ".$e->getMessage());
+    }
   }
 
   public function failed(\Throwable $exception): void
