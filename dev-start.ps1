@@ -1,4 +1,4 @@
-# dev-start.ps1 — Arranca el backend completo para desarrollo local en Windows
+﻿# dev-start.ps1 — Arranca el backend completo para desarrollo local en Windows
 # Horizon no funciona en Windows (requiere pcntl de Linux).
 # Este script arranca el server + el queue worker en paralelo.
 
@@ -11,7 +11,7 @@ Write-Host "Iniciando queue worker (media-fast, media-heavy, default)..." -Foreg
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
-    "cd '$backendPath'; Write-Host 'Queue Worker activo' -ForegroundColor Green; php artisan queue:work redis --queue=media-fast,media-heavy,default --timeout=600 --tries=2 --sleep=1"
+    "cd '$backendPath'; Write-Host 'Queue Worker activo' -ForegroundColor Green; php artisan queue:work --queue=high,media-fast,media-heavy,default --timeout=600 --tries=2 --sleep=1"
 ) -WindowStyle Normal
 
 Start-Sleep -Seconds 1

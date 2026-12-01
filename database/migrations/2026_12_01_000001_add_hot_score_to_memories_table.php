@@ -42,11 +42,15 @@ return new class extends Migration {
     //   Si tiene published_at reciente (< 2h): engagement_score + 200
     //   Si tiene published_at antiguo: igual que engagement_score
     //   Sin published_at: 0
+    $recentWindowCondition = DB::getDriverName() === 'sqlite'
+      ? "(strftime('%s', 'now') - strftime('%s', published_at)) <= 7200"
+      : 'TIMESTAMPDIFF(MINUTE, published_at, NOW()) <= 120';
+
     DB::statement("
       UPDATE memories
       SET hot_score = CASE
         WHEN published_at IS NOT NULL
-          AND TIMESTAMPDIFF(MINUTE, published_at, NOW()) <= 120
+          AND {$recentWindowCondition}
         THEN engagement_score + 200
         WHEN published_at IS NOT NULL
         THEN engagement_score

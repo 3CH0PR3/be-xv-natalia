@@ -2,6 +2,7 @@
 
 namespace App\Actions\UploadOperation;
 
+use App\Actions\Notification\CreateGuestNotificationAction;
 use App\Models\Event;
 use App\Models\Memory;
 use App\Models\MemoryMediaItem;
@@ -10,6 +11,7 @@ use App\Models\UploadOperationFile;
 use App\Support\Media\FfmpegVideoProcessor;
 use App\Support\Storage\UploadOperationHelper;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 final readonly class ProcessUploadOperationFileAction
@@ -23,13 +25,8 @@ final readonly class ProcessUploadOperationFileAction
   public function execute(int|string $uploadOperationFileId): void
   {
     $file = UploadOperationFile::with(['operation.event', 'operation.deviceLock'])->find($uploadOperationFileId);
-    if (!$file || !$file->operation) {
-      return;
-    }
-
-    if ($file->status === UploadOperationFile::STATUS_COMPLETED && $file->memory_media_item_id) {
-      return;
-    }
+    if (!$file || !$file->operation) return;
+    if ($file->status === UploadOperationFile::STATUS_COMPLETED && $file->memory_media_item_id) return;
 
     $operation = $file->operation;
     $event = $operation->event;
@@ -42,9 +39,7 @@ final readonly class ProcessUploadOperationFileAction
       $lockedOp = UploadOperation::where('id', $operation->id)->lockForUpdate()->firstOrFail();
       $lockedFile = UploadOperationFile::where('id', $file->id)->lockForUpdate()->firstOrFail();
 
-      if ($lockedFile->status === UploadOperationFile::STATUS_COMPLETED && $lockedFile->memory_media_item_id) {
-        return true;
-      }
+      if ($lockedFile->status === UploadOperationFile::STATUS_COMPLETED && $lockedFile->memory_media_item_id) return true;
 
       $lockedFile->update(['status' => UploadOperationFile::STATUS_PROCESSING]);
       $refreshedBefore = $this->helper->recalculateOperation($lockedOp);
@@ -57,9 +52,7 @@ final readonly class ProcessUploadOperationFileAction
       return false;
     });
 
-    if ($alreadyCompleted) {
-      return;
-    }
+    if ($alreadyCompleted) return;
 
     $file->refresh();
     $operation->refresh();
@@ -237,6 +230,15 @@ final readonly class ProcessUploadOperationFileAction
         $this->helper->invalidateMemoryCaches($memory);
         $this->helper->broadcastOperation($freshOp, false, $completedFile);
         $this->helper->broadcastMemoryChange($memory, $freshOp->request_origin, $isNewMemory);
+
+        try {
+          app(CreateGuestNotificationAction::class)->publishForCompletedOperation($freshOp);
+        } catch (\Throwable $e) {
+          Log::warning('[UploadOperation] Non-fatal notification broadcast error', [
+            'operation_key' => $freshOp->operation_key,
+            'error' => $e->getMessage(),
+          ]);
+        }
       });
     });
   }
@@ -312,27 +314,20 @@ final readonly class ProcessUploadOperationFileAction
     $tmpInput = tempnam(sys_get_temp_dir(), 'xv_ff_in_');
     $tmpTranscoded = tempnam(sys_get_temp_dir(), 'xv_ff_out_') . '.mp4';
     $tmpPoster = tempnam(sys_get_temp_dir(), 'xv_ff_img_') . '.jpg';
-    if ($tmpInput === false) {
-      return $result;
-    }
+    if ($tmpInput === false) return $result;
 
     try {
       $inStream = $targetDisk->readStream($stagingPath);
-      if ($inStream === false) {
-        return $result;
-      }
+      if ($inStream === false) return $result;
+
       $outHandle = fopen($tmpInput, 'wb');
       try {
         if ($outHandle !== false) {
           stream_copy_to_stream($inStream, $outHandle);
         }
       } finally {
-        if (is_resource($outHandle)) {
-          fclose($outHandle);
-        }
-        if (is_resource($inStream)) {
-          fclose($inStream);
-        }
+        if (is_resource($outHandle)) fclose($outHandle);
+        if (is_resource($inStream)) fclose($inStream);
       }
 
       $this->runFfmpegOnLocalPath(
@@ -356,9 +351,7 @@ final readonly class ProcessUploadOperationFileAction
         },
         posterTargetFor: static fn (): string => $tmpPoster,
         onPosterReady: static function (string $posterRel) use ($targetDisk, $tmpPoster, &$result): void {
-          if (!is_file($tmpPoster)) {
-            return;
-          }
+          if (!is_file($tmpPoster)) return;
           $posterStream = fopen($tmpPoster, 'rb');
           if ($posterStream !== false) {
             try {
@@ -496,9 +489,7 @@ final readonly class ProcessUploadOperationFileAction
             }
           }
         }
-      } finally {
-        fclose($outHandle);
-      }
+      } finally { fclose($outHandle); }
 
       clearstatcache(true, $tmpMerged);
       $assembledSize = (int) (filesize($tmpMerged) ?: 0);
@@ -508,15 +499,11 @@ final readonly class ProcessUploadOperationFileAction
       }
       try {
         $targetDisk->writeStream($stagingPath, $readMerged);
-      } finally {
-        fclose($readMerged);
-      }
+      } finally { fclose($readMerged); }
 
       return $assembledSize;
     } finally {
-      if (is_file($tmpMerged)) {
-        @unlink($tmpMerged);
-      }
+      if (is_file($tmpMerged)) @unlink($tmpMerged);
     }
   }
 
@@ -547,14 +534,10 @@ final readonly class ProcessUploadOperationFileAction
           try {
             stream_copy_to_stream($inStream, $outHandle);
           } finally {
-            if (is_resource($inStream)) {
-              fclose($inStream);
-            }
+            if (is_resource($inStream)) fclose($inStream);
           }
         }
-      } finally {
-        fclose($outHandle);
-      }
+      } finally { fclose($outHandle); }
 
       clearstatcache(true, $tmpMerged);
       $assembledSize = (int) (filesize($tmpMerged) ?: 0);
@@ -570,16 +553,12 @@ final readonly class ProcessUploadOperationFileAction
       try {
         $targetDisk->writeStream($finalPath, $readMerged);
       } finally {
-        if (is_resource($readMerged)) {
-          fclose($readMerged);
-        }
+        if (is_resource($readMerged)) fclose($readMerged);
       }
 
       return $assembledSize;
     } finally {
-      if (is_file($tmpMerged)) {
-        @unlink($tmpMerged);
-      }
+      if (is_file($tmpMerged)) @unlink($tmpMerged);
     }
   }
 }

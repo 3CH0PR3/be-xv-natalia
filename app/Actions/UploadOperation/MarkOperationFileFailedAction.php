@@ -2,6 +2,7 @@
 
 namespace App\Actions\UploadOperation;
 
+use App\Actions\Notification\CreateGuestNotificationAction;
 use App\DTOs\UploadOperation\FailOperationFileData;
 use App\Exceptions\DomainRuleException;
 use App\Models\UploadOperation;
@@ -60,6 +61,15 @@ final readonly class MarkOperationFileFailedAction
       DB::afterCommit(function () use ($freshOp, $changedFile): void {
         $this->helper->clearRedisChunkKeys($changedFile?->id ?? 0);
         $this->helper->broadcastOperation($freshOp, false, $changedFile);
+
+        try {
+          app(CreateGuestNotificationAction::class)->publishForCompletedOperation($freshOp);
+        } catch (\Throwable $e) {
+          Log::warning('[UploadOperation] Non-fatal notification broadcast error on partial failure', [
+            'operation_key' => $freshOp->operation_key,
+            'error' => $e->getMessage(),
+          ]);
+        }
       });
 
       return $freshOp;

@@ -2,7 +2,9 @@
 
 namespace App\Actions\Memory;
 
+use App\Actions\Notification\CreateGuestNotificationAction;
 use App\DTOs\Memory\CreateMemoryData;
+use App\Http\Resources\Api\V1\MemoryResource;
 use App\Jobs\ProcessMemoryJob;
 use App\Models\DeviceLock;
 use App\Models\Event;
@@ -13,6 +15,7 @@ use App\Services\ChunkUploadService;
 use App\Support\Cache\Keys\EventKeys;
 use App\Traits\Cache\InvalidatesCache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class CreateMemoryAction
@@ -132,10 +135,10 @@ class CreateMemoryAction
       DB::afterCommit(function () use ($freshMemory): void {
         try {
           $eventCode = $freshMemory->event?->code ?? (string) config('xv.default_event_code', 'XV-NATALIA');
-          $payload = (new \App\Http\Resources\Api\V1\MemoryResource($freshMemory))->resolve();
+          $payload = (new MemoryResource($freshMemory))->resolve();
           broadcast(new \App\Events\MemoryCreated($eventCode, $payload))->toOthers();
         } catch (\Throwable $e) {
-          \Illuminate\Support\Facades\Log::warning('Direct broadcast of MemoryCreated failed: ' . $e->getMessage());
+          Log::warning('Direct broadcast of MemoryCreated failed: ' . $e->getMessage());
         }
 
         try {
@@ -145,27 +148,14 @@ class CreateMemoryAction
         } catch (\Throwable) {
         }
 
-        // Notificación broadcast de publicación nueva
+        // Notificación broadcast de publicación nueva (soporta foto, video y álbum >= 2)
         try {
-          $mediaCount = $freshMemory->mediaItems?->count() ?? 1;
-          $isVideo    = ($freshMemory->media_type === 'video')
-            || ($freshMemory->mediaItems?->first()?->media_type === 'video');
-
-          $extra = match (true) {
-            $mediaCount > 2  => 'album',
-            $isVideo         => 'video',
-            default          => 'photo',
-          };
-
-          app(\App\Actions\Notification\CreateGuestNotificationAction::class)->execute(
-            type: 'memory',
+          app(CreateGuestNotificationAction::class)->publishForMemory(
             memory: $freshMemory,
-            actorName: (string) ($freshMemory->guest_name ?? 'Alguien'),
-            actorKey: (string) ($freshMemory->owner_actor_key ?? ''),
-            actorDeviceId: (string) ($freshMemory->owner_device_id ?? ''),
-            extra: $extra,
+            tableCode: (string) ($freshMemory->table_code ?? ''),
           );
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+          Log::warning('Broadcast notification for memory failed: ' . $e->getMessage());
         }
 
         ProcessMemoryJob::dispatch($freshMemory->id, false);

@@ -2,6 +2,7 @@
 
 namespace App\Actions\UploadOperation;
 
+use App\Actions\Notification\CreateGuestNotificationAction;
 use App\DTOs\UploadOperation\AttachOperationPosterData;
 use App\Exceptions\DomainRuleException;
 use App\Models\UploadOperation;
@@ -47,6 +48,9 @@ final readonly class AttachOperationPosterAction
       if ($operation->memory) {
         $this->helper->invalidateMemoryCaches($operation->memory);
         $this->helper->broadcastMemoryChange($operation->memory, $operation->request_origin, false);
+        try {
+          app(CreateGuestNotificationAction::class)->backfillThumbForMemory($operation->memory, (string) ($operation->request_origin ?? ''));
+        } catch (\Throwable) { }
       }
     }
 

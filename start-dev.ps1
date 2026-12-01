@@ -26,12 +26,12 @@ if (Test-Path $phpCgiBin) {
 }
 
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "Write-Host 'Iniciando Servidor WebSockets Reverb en ws://0.0.0.0:8081' -ForegroundColor Magenta; php artisan reverb:start --host=0.0.0.0 --port=8081"
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "Write-Host 'Iniciando Worker Redis Fast (media-fast,default)' -ForegroundColor Yellow; php artisan queue:work redis --queue=media-fast,default --tries=3 --timeout=90"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "Write-Host 'Iniciando Worker Redis Fast (high,media-fast,default)' -ForegroundColor Yellow; php artisan queue:work redis --queue=high,media-fast,default --tries=3 --timeout=90"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "Write-Host 'Iniciando Worker Redis Heavy (media-heavy, timeout=600s)' -ForegroundColor Green; php artisan queue:work redis --queue=media-heavy --tries=2 --timeout=600"
 
 Write-Host "Entorno iniciado (API HTTPS servida por Laravel Herd en https://be-xv-natalia.test):" -ForegroundColor Green
 Write-Host " - API REST (Herd): https://be-xv-natalia.test/api/v1/health" -ForegroundColor White
 Write-Host " - FastCGI Pool:    127.0.0.1:9094-9099 (6 single-worker listeners, backup 127.0.0.1:9084)" -ForegroundColor White
 Write-Host " - WebSockets:      ws://127.0.0.1:8081" -ForegroundColor White
-Write-Host " - Worker Fast:     redis --queue=media-fast,default --tries=3 --timeout=90" -ForegroundColor White
+Write-Host " - Worker Fast:     redis --queue=high,media-fast,default --tries=3 --timeout=90" -ForegroundColor White
 Write-Host " - Worker Heavy:    redis --queue=media-heavy --tries=2 --timeout=600" -ForegroundColor White

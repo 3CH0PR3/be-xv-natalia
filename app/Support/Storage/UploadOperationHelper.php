@@ -890,25 +890,49 @@ final class UploadOperationHelper
     return "xv:op_file:{$fileId}:dispatched";
   }
 
+  public function normalizeUrlForOrigin(?string $url, ?string $requestOrigin): string
+  {
+    $raw = (string) ($url ?? '');
+    if ($raw === '') return '';
+
+    $cleanOrigin = rtrim((string) ($requestOrigin ?: ''), '/');
+    if ($cleanOrigin === '' || !str_starts_with($cleanOrigin, 'http')) return $raw;
+    if (!$this->shouldRewriteStorageOrigin($cleanOrigin)) return $raw;
+
+    $candidates = array_values(array_unique(array_filter([
+      rtrim((string) config('app.url'), '/'),
+      'http://localhost',
+      'https://localhost',
+      'http://127.0.0.1',
+    ], static fn (string $base): bool => $base !== '' && $base !== $cleanOrigin)));
+
+    foreach ($candidates as $appBase) {
+      if (str_starts_with($raw, $appBase . '/storage/') || str_starts_with($raw, $appBase . '/api/')) {
+        return $cleanOrigin . substr($raw, strlen($appBase));
+      }
+    }
+
+    return $raw;
+  }
+
+  private function shouldRewriteStorageOrigin(string $cleanOrigin): bool
+  {
+    if (app()->runningInConsole()) return true;
+    if (!app()->bound('request')) return true;
+
+    try {
+      $currentOrigin = rtrim((string) request()->getSchemeAndHttpHost(), '/');
+      if ($currentOrigin === '' || str_contains($currentOrigin, '//localhost')) return true;
+
+      return $currentOrigin === $cleanOrigin;
+    } catch (\Throwable) { return true; }
+  }
+
   private function normalizeUrlsForOrigin(mixed $data, ?string $requestOrigin): mixed
   {
     $cleanOrigin = rtrim((string) ($requestOrigin ?: ''), '/');
-    if ($cleanOrigin === '' || app()->bound('request')) {
-      return $data;
-    }
-
-    $appBase = rtrim((string) config('app.url'), '/');
-    if ($appBase === '' || $appBase === $cleanOrigin) {
-      return $data;
-    }
-
-    if (is_string($data)) {
-      if (str_starts_with($data, $appBase . '/storage/') || str_starts_with($data, $appBase . '/api/')) {
-        return $cleanOrigin . substr($data, strlen($appBase));
-      }
-
-      return $data;
-    }
+    if ($cleanOrigin === '') return $data;
+    if (is_string($data)) return $this->normalizeUrlForOrigin($data, $cleanOrigin);
 
     if (is_array($data)) {
       foreach ($data as $k => $v) {
