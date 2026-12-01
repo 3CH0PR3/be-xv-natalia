@@ -88,7 +88,7 @@ class ProcessLikeJob implements ShouldQueue
         app(CreateGuestNotificationAction::class)->execute(
           type: 'reaction',
           memory: $memory->loadMissing(['event', 'mediaItems']),
-          actorName: (string) (\App\Models\DeviceLock::where('actor_key', $this->actorKey)->value('guest_name') ?? 'Alguien'),
+          actorName: (string) $this->resolveActorName(),
           actorKey: $this->actorKey,
           actorDeviceId: (string) ($this->deviceId ?? ''),
           extra: $this->choice,
@@ -97,6 +97,33 @@ class ProcessLikeJob implements ShouldQueue
         Log::warning("[ProcessLikeJob] No se pudo crear notificacion para memory#{$this->memoryId}: ".$e->getMessage());
       }
     }
+  }
+
+  private function resolveActorName(): string
+  {
+    // 1. Buscar por actor_key exacto
+    $name = \App\Models\DeviceLock::where('actor_key', $this->actorKey)->value('guest_name');
+    if ($name) return $name;
+
+    // 2. Buscar por device_id
+    if ($this->deviceId) {
+      $name = \App\Models\DeviceLock::where('device_id', $this->deviceId)->value('guest_name');
+      if ($name) return $name;
+    }
+
+    // 3. El actor_key tiene formato "mesa-X__nombre-slug"
+    // Si el usuario escaneó una mesa diferente a la que hizo checkin,
+    // el actor_key es distinto pero el slug del nombre es el mismo.
+    // Extraer el slug del nombre y buscar por guest_name_slug.
+    if (str_contains($this->actorKey, '__')) {
+      $nameSlug = explode('__', $this->actorKey, 2)[1] ?? '';
+      if ($nameSlug) {
+        $name = \App\Models\DeviceLock::where('guest_name_slug', $nameSlug)->value('guest_name');
+        if ($name) return $name;
+      }
+    }
+
+    return 'Alguien';
   }
 
   public function failed(\Throwable $exception): void
