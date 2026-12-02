@@ -1,4 +1,4 @@
-﻿# dev-start.ps1 — Arranca el backend completo para desarrollo local en Windows
+# dev-start.ps1 — Arranca el backend completo para desarrollo local en Windows
 # Horizon no funciona en Windows (requiere pcntl de Linux).
 # Este script arranca el server + el queue worker en paralelo.
 
