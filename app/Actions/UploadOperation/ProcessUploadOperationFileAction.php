@@ -59,6 +59,7 @@ final readonly class ProcessUploadOperationFileAction
 
     $targetDiskName = $file->disk ?: (string) config('xv.media_disk', 'public');
     $targetDisk = Storage::disk($targetDiskName);
+    $driver = (string) ($targetDisk->getConfig()['driver'] ?? 'local');
     $stagingPath = $this->helper->stagingPathFor($event, $operation, $file);
     $chunkDir = $this->helper->chunkDirFor($event, $operation, $file);
 
@@ -69,36 +70,35 @@ final readonly class ProcessUploadOperationFileAction
       );
     }
 
-    if ($targetDisk->directoryExists($chunkDir) || $targetDisk->exists($this->helper->chunkPartPathFor($event, $operation, $file, 0))) {
-      $assembledSize = $this->assembleFromChunkParts($file, $event, $operation, $targetDisk, $stagingPath);
-    } elseif ($targetDisk->exists($stagingPath)) {
-      $assembledSize = (int) $targetDisk->size($stagingPath);
-    } else {
-      $assembledSize = $this->assembleFromLegacyParts($file, $targetDisk, $stagingPath);
-    }
-
-    if ($assembledSize <= 0 || ($file->byte_size > 0 && $assembledSize < $file->byte_size)) {
-      throw new \RuntimeException(
-        "El archivo ensamblado \"{$file->original_name}\" quedó incompleto ({$assembledSize}/{$file->byte_size} bytes)."
-      );
-    }
-
     $overrideExt = null;
     $resolvedMime = $file->mime_type;
     $generatedPosterPath = null;
+    $hasChunkParts = $targetDisk->directoryExists($chunkDir)
+      || $targetDisk->exists($this->helper->chunkPartPathFor($event, $operation, $file, 0));
 
-    if ($file->media_type === 'image') {
-      $signature = $this->helper->detectImageSignature($targetDiskName, $stagingPath);
+    $singleChunkPath = ((int) $file->total_chunks === 1 && $hasChunkParts)
+      ? $this->helper->chunkPartPathFor($event, $operation, $file, 0)
+      : null;
+
+    if ($file->media_type === 'image' && $singleChunkPath !== null && $targetDisk->exists($singleChunkPath)) {
+      $assembledSize = (int) $targetDisk->size($singleChunkPath);
+      if ($assembledSize <= 0 || ($file->byte_size > 0 && $assembledSize < $file->byte_size)) {
+        throw new \RuntimeException(
+          "El archivo ensamblado \"{$file->original_name}\" quedó incompleto ({$assembledSize}/{$file->byte_size} bytes)."
+        );
+      }
+
+      $signature = $this->helper->detectImageSignature($targetDiskName, $singleChunkPath);
       if ($signature !== null) {
         if (!empty($signature['forbidden'])) {
-          $targetDisk->delete($stagingPath);
+          $targetDisk->delete($singleChunkPath);
           $this->helper->deleteChunkDirectory($targetDiskName, $event, $operation, $file);
           $this->markFailedAction->executeById($file->id, 'INVALID_MEDIA_TYPE', 'El formato GIF no está permitido.');
 
           return;
         }
         if (!$signature['webRenderable']) {
-          $targetDisk->delete($stagingPath);
+          $targetDisk->delete($singleChunkPath);
           $this->helper->deleteChunkDirectory($targetDiskName, $event, $operation, $file);
           $this->markFailedAction->executeById(
             $file->id,
@@ -111,31 +111,80 @@ final readonly class ProcessUploadOperationFileAction
         $overrideExt = $signature['ext'];
         $resolvedMime = $signature['mime'];
       }
-    } elseif ($file->media_type === 'video') {
-      $videoOutcome = $this->processVideoWithFfmpeg($targetDiskName, $targetDisk, $stagingPath, $event, $operation, $file);
-      $overrideExt = $videoOutcome['overrideExt'];
-      if ($videoOutcome['resolvedMime'] !== null) {
-        $resolvedMime = $videoOutcome['resolvedMime'];
+
+      $finalPath = $this->helper->finalPathFor($event, $operation, $file, $overrideExt);
+      if ($targetDisk->exists($finalPath)) {
+        $targetDisk->delete($finalPath);
       }
-      if ($videoOutcome['byteSize'] !== null) {
-        $assembledSize = $videoOutcome['byteSize'];
+      $targetDisk->move($singleChunkPath, $finalPath);
+    } elseif ($driver !== 'local' && $hasChunkParts) {
+      $remoteOutcome = $this->assembleAndFinalizeRemoteChunks($file, $event, $operation, $targetDisk, $resolvedMime);
+      if ($remoteOutcome['failed'] === true) {
+        return;
       }
-      $generatedPosterPath = $videoOutcome['posterPath'];
+      $assembledSize = $remoteOutcome['byteSize'];
+      $resolvedMime = $remoteOutcome['resolvedMime'];
+      $generatedPosterPath = $remoteOutcome['posterPath'];
+      $finalPath = $remoteOutcome['finalPath'];
+    } else {
+      if ($hasChunkParts) {
+        $assembledSize = $this->assembleFromChunkParts($file, $event, $operation, $targetDisk, $stagingPath);
+      } elseif ($targetDisk->exists($stagingPath)) {
+        $assembledSize = (int) $targetDisk->size($stagingPath);
+      } else {
+        $assembledSize = $this->assembleFromLegacyParts($file, $targetDisk, $stagingPath);
+      }
+
+      if ($assembledSize <= 0 || ($file->byte_size > 0 && $assembledSize < $file->byte_size)) {
+        throw new \RuntimeException(
+          "El archivo ensamblado \"{$file->original_name}\" quedó incompleto ({$assembledSize}/{$file->byte_size} bytes)."
+        );
+      }
+
+      if ($file->media_type === 'image') {
+        $signature = $this->helper->detectImageSignature($targetDiskName, $stagingPath);
+        if ($signature !== null) {
+          if (!empty($signature['forbidden'])) {
+            $targetDisk->delete($stagingPath);
+            $this->helper->deleteChunkDirectory($targetDiskName, $event, $operation, $file);
+            $this->markFailedAction->executeById($file->id, 'INVALID_MEDIA_TYPE', 'El formato GIF no está permitido.');
+
+            return;
+          }
+          if (!$signature['webRenderable']) {
+            $targetDisk->delete($stagingPath);
+            $this->helper->deleteChunkDirectory($targetDiskName, $event, $operation, $file);
+            $this->markFailedAction->executeById(
+              $file->id,
+              'UNSUPPORTED_IMAGE_ENCODING',
+              "La imagen \"{$file->original_name}\" está en formato HEIC/RAW sin convertir y no es compatible con la web."
+            );
+
+            return;
+          }
+          $overrideExt = $signature['ext'];
+          $resolvedMime = $signature['mime'];
+        }
+      } elseif ($file->media_type === 'video') {
+        $videoOutcome = $this->processVideoWithFfmpeg($targetDisk, $stagingPath, $event, $operation, $file);
+        $overrideExt = $videoOutcome['overrideExt'];
+        if ($videoOutcome['resolvedMime'] !== null) {
+          $resolvedMime = $videoOutcome['resolvedMime'];
+        }
+        if ($videoOutcome['byteSize'] !== null) {
+          $assembledSize = $videoOutcome['byteSize'];
+        }
+        $generatedPosterPath = $videoOutcome['posterPath'];
+      }
+
+      $finalPath = $this->helper->finalPathFor($event, $operation, $file, $overrideExt);
+      if ($targetDisk->exists($finalPath)) {
+        $targetDisk->delete($finalPath);
+      }
+      $targetDisk->move($stagingPath, $finalPath);
     }
 
-    $finalPath = $this->helper->finalPathFor($event, $operation, $file, $overrideExt);
-    if ($targetDisk->exists($finalPath)) {
-      $targetDisk->delete($finalPath);
-    }
-    $targetDisk->move($stagingPath, $finalPath);
-
-    $thumbPath = null;
-    if ($file->media_type === 'image') {
-      // Comprimir/redimensionar la imagen original a máx 2048px antes del thumbnail.
-      $this->helper->compressImageInPlace($targetDiskName, $finalPath);
-      $thumbPath = $this->helper->createThumbnailFromStoredImage($targetDiskName, $finalPath, $event, $operation, $file)
-        ?: $finalPath;
-    }
+    $thumbPath = $file->media_type === 'image' ? $finalPath : null;
 
     DB::transaction(function () use (
       $operation,
@@ -270,7 +319,6 @@ final readonly class ProcessUploadOperationFileAction
   }
 
   private function processVideoWithFfmpeg(
-    string $targetDiskName,
     $targetDisk,
     string $stagingPath,
     Event $event,
@@ -288,94 +336,151 @@ final readonly class ProcessUploadOperationFileAction
       return $result;
     }
 
-    $driver = $targetDisk->getConfig()['driver'] ?? 'local';
-    if ($driver === 'local') {
-      $this->runFfmpegOnLocalPath(
-        stagingAbs: $targetDisk->path($stagingPath),
-        onTranscoded: function (string $transcodedAbs) use ($targetDisk, $stagingPath, &$result): ?string {
-          if (!$this->ffmpeg->transcodeToMp4($targetDisk->path($stagingPath), $transcodedAbs)) {
-            return null;
-          }
-          $targetDisk->delete($stagingPath);
-          $targetDisk->move($stagingPath . '.mp4', $stagingPath);
-          $result['overrideExt'] = 'mp4';
-          $result['resolvedMime'] = 'video/mp4';
-          $result['byteSize'] = (int) $targetDisk->size($stagingPath);
-          return $targetDisk->path($stagingPath);
-        },
-        posterTargetFor: static fn (string $posterRel): string => $targetDisk->path($posterRel),
-        onPosterReady: static function (string $posterRel) use (&$result): void {
-          $result['posterPath'] = $posterRel;
-        },
-        transcodedAbs: $targetDisk->path($stagingPath . '.mp4'),
-        event: $event,
-        operation: $operation,
-        file: $file,
-      );
-      return $result;
+    $stagingAbs = $targetDisk->path($stagingPath);
+    $transcodedAbs = $targetDisk->path($stagingPath . '.mp4');
+
+    $this->runFfmpegOnLocalPath(
+      stagingAbs: $stagingAbs,
+      onConverted: function (string $convertedAbs) use ($targetDisk, $stagingPath, &$result): ?string {
+        $targetDisk->delete($stagingPath);
+        $targetDisk->move($stagingPath . '.mp4', $stagingPath);
+        $result['overrideExt'] = 'mp4';
+        $result['resolvedMime'] = 'video/mp4';
+        $result['byteSize'] = (int) $targetDisk->size($stagingPath);
+
+        return $targetDisk->path($stagingPath);
+      },
+      posterTargetFor: static fn (string $posterRel): string => $targetDisk->path($posterRel),
+      onPosterReady: static function (string $posterRel) use (&$result): void {
+        $result['posterPath'] = $posterRel;
+      },
+      convertedAbs: $transcodedAbs,
+      event: $event,
+      operation: $operation,
+      file: $file,
+    );
+
+    return $result;
+  }
+
+  private function assembleAndFinalizeRemoteChunks(
+    UploadOperationFile $file,
+    Event $event,
+    UploadOperation $operation,
+    $targetDisk,
+    string $initialMime,
+  ): array {
+    $tmpLocal = tempnam(sys_get_temp_dir(), 'xv_op_');
+    $tmpConverted = $tmpLocal !== false ? ($tmpLocal . '.mp4') : false;
+    $tmpPoster = $tmpLocal !== false ? ($tmpLocal . '.jpg') : false;
+    if ($tmpLocal === false) {
+      throw new \RuntimeException('No se pudo asignar archivo temporal para ensamblar la multimedia.');
     }
 
-    // Remote disk (e.g. Cloudflare R2 / S3): work via local temp files and stream back
-    $tmpInput = tempnam(sys_get_temp_dir(), 'xv_ff_in_');
-    $tmpTranscoded = tempnam(sys_get_temp_dir(), 'xv_ff_out_') . '.mp4';
-    $tmpPoster = tempnam(sys_get_temp_dir(), 'xv_ff_img_') . '.jpg';
-    if ($tmpInput === false) return $result;
-
     try {
-      $inStream = $targetDisk->readStream($stagingPath);
-      if ($inStream === false) return $result;
-
-      $outHandle = fopen($tmpInput, 'wb');
-      try {
-        if ($outHandle !== false) {
-          stream_copy_to_stream($inStream, $outHandle);
-        }
-      } finally {
-        if (is_resource($outHandle)) fclose($outHandle);
-        if (is_resource($inStream)) fclose($inStream);
+      $outHandle = fopen($tmpLocal, 'wb');
+      if ($outHandle === false) {
+        throw new \RuntimeException('No se pudo abrir flujo temporal de escritura.');
       }
 
-      $this->runFfmpegOnLocalPath(
-        stagingAbs: $tmpInput,
-        onTranscoded: function (string $transcodedPath) use ($targetDisk, $stagingPath, $tmpInput, &$result): ?string {
-          if (!$this->ffmpeg->transcodeToMp4($tmpInput, $transcodedPath) || !is_file($transcodedPath)) {
-            return null;
-          }
-          $readStream = fopen($transcodedPath, 'rb');
-          if ($readStream !== false) {
-            try {
-              $targetDisk->writeStream($stagingPath, $readStream);
-            } finally {
-              fclose($readStream);
-            }
-          }
-          $result['overrideExt'] = 'mp4';
-          $result['resolvedMime'] = 'video/mp4';
-          $result['byteSize'] = (int) (filesize($transcodedPath) ?: $targetDisk->size($stagingPath));
-          return $transcodedPath;
-        },
-        posterTargetFor: static fn (): string => $tmpPoster,
-        onPosterReady: static function (string $posterRel) use ($targetDisk, $tmpPoster, &$result): void {
-          if (!is_file($tmpPoster)) return;
-          $posterStream = fopen($tmpPoster, 'rb');
-          if ($posterStream !== false) {
-            try {
-              $targetDisk->writeStream($posterRel, $posterStream);
-              $result['posterPath'] = $posterRel;
-            } finally {
-              fclose($posterStream);
-            }
-          }
-        },
-        transcodedAbs: $tmpTranscoded,
-        event: $event,
-        operation: $operation,
-        file: $file,
-      );
+      try {
+        $this->concatenateChunkStreams($file, $event, $operation, $targetDisk, $outHandle);
+      } finally {
+        fclose($outHandle);
+      }
 
-      return $result;
+      clearstatcache(true, $tmpLocal);
+      $assembledSize = (int) (filesize($tmpLocal) ?: 0);
+      if ($assembledSize <= 0 || ($file->byte_size > 0 && $assembledSize < $file->byte_size)) {
+        throw new \RuntimeException(
+          "El archivo ensamblado \"{$file->original_name}\" quedó incompleto ({$assembledSize}/{$file->byte_size} bytes)."
+        );
+      }
+
+      $overrideExt = null;
+      $resolvedMime = $initialMime;
+      $posterPath = null;
+      $localFinalPath = $tmpLocal;
+
+      if ($file->media_type === 'image') {
+        $signature = $this->helper->detectImageSignatureFromLocalPath($tmpLocal);
+        if ($signature !== null) {
+          if (!empty($signature['forbidden'])) {
+            $this->helper->deleteChunkDirectory($file->disk ?: (string) config('xv.media_disk', 'public'), $event, $operation, $file);
+            $this->markFailedAction->executeById($file->id, 'INVALID_MEDIA_TYPE', 'El formato GIF no está permitido.');
+
+            return ['failed' => true];
+          }
+          if (!$signature['webRenderable']) {
+            $this->helper->deleteChunkDirectory($file->disk ?: (string) config('xv.media_disk', 'public'), $event, $operation, $file);
+            $this->markFailedAction->executeById(
+              $file->id,
+              'UNSUPPORTED_IMAGE_ENCODING',
+              "La imagen \"{$file->original_name}\" está en formato HEIC/RAW sin convertir y no es compatible con la web."
+            );
+
+            return ['failed' => true];
+          }
+          $overrideExt = $signature['ext'];
+          $resolvedMime = $signature['mime'];
+        }
+      } elseif ($file->media_type === 'video' && $this->ffmpeg->isAvailable()) {
+        $this->runFfmpegOnLocalPath(
+          stagingAbs: $tmpLocal,
+          onConverted: static function (string $convertedPath) use (&$overrideExt, &$resolvedMime, &$assembledSize, &$localFinalPath): ?string {
+            $overrideExt = 'mp4';
+            $resolvedMime = 'video/mp4';
+            $assembledSize = (int) (filesize($convertedPath) ?: $assembledSize);
+            $localFinalPath = $convertedPath;
+
+            return $convertedPath;
+          },
+          posterTargetFor: static fn (): string => (string) $tmpPoster,
+          onPosterReady: static function (string $posterRel) use ($targetDisk, $tmpPoster, &$posterPath): void {
+            if (!is_string($tmpPoster) || !is_file($tmpPoster)) {
+              return;
+            }
+            $posterStream = fopen($tmpPoster, 'rb');
+            if ($posterStream !== false) {
+              try {
+                $targetDisk->writeStream($posterRel, $posterStream);
+                $posterPath = $posterRel;
+              } finally {
+                fclose($posterStream);
+              }
+            }
+          },
+          convertedAbs: (string) $tmpConverted,
+          event: $event,
+          operation: $operation,
+          file: $file,
+        );
+      }
+
+      $finalPath = $this->helper->finalPathFor($event, $operation, $file, $overrideExt);
+      if ($targetDisk->exists($finalPath)) {
+        $targetDisk->delete($finalPath);
+      }
+
+      $readStream = fopen($localFinalPath, 'rb');
+      if ($readStream === false) {
+        throw new \RuntimeException("No se pudo leer el archivo ensamblado de \"{$file->original_name}\".");
+      }
+      try {
+        $targetDisk->writeStream($finalPath, $readStream);
+      } finally {
+        fclose($readStream);
+      }
+
+      return [
+        'failed' => false,
+        'byteSize' => $assembledSize,
+        'resolvedMime' => $resolvedMime,
+        'posterPath' => $posterPath,
+        'finalPath' => $finalPath,
+      ];
     } finally {
-      foreach ([$tmpInput, $tmpTranscoded, $tmpPoster] as $tmpFile) {
+      foreach ([$tmpLocal, $tmpConverted, $tmpPoster] as $tmpFile) {
         if (is_string($tmpFile) && is_file($tmpFile)) {
           @unlink($tmpFile);
         }
@@ -385,35 +490,63 @@ final readonly class ProcessUploadOperationFileAction
 
   private function runFfmpegOnLocalPath(
     string $stagingAbs,
-    callable $onTranscoded,
+    callable $onConverted,
     callable $posterTargetFor,
     callable $onPosterReady,
-    string $transcodedAbs,
+    string $convertedAbs,
     Event $event,
     UploadOperation $operation,
     UploadOperationFile $file,
   ): void {
-    $probe = null;
+    $probe = $this->ffmpeg->probeMetadata($stagingAbs);
+    $strategy = $this->ffmpeg->resolveVideoStrategy($file->original_name, $file->mime_type, $probe);
 
-    if ($this->ffmpeg->requiresTranscode($file->original_name, $file->mime_type)) {
-      $probe = $this->ffmpeg->probeMetadata($stagingAbs);
-      if ($probe['hasVideo'] || $probe['hasAudio']) {
-        $nextStaging = $onTranscoded($transcodedAbs);
-        if (is_string($nextStaging) && $nextStaging !== '') {
-          $stagingAbs = $nextStaging;
-          $probe = $this->ffmpeg->probeMetadata($stagingAbs);
-        }
+    $converted = false;
+    if ($strategy === 'transcode') {
+      $converted = $this->ffmpeg->transcodeToMp4($stagingAbs, $convertedAbs);
+    } elseif ($strategy === 'remux') {
+      $converted = $this->ffmpeg->remuxToMp4($stagingAbs, $convertedAbs);
+    }
+
+    if ($converted && is_file($convertedAbs)) {
+      $nextStaging = $onConverted($convertedAbs);
+      if (is_string($nextStaging) && $nextStaging !== '') {
+        $stagingAbs = $nextStaging;
+        $probe = $this->ffmpeg->probeMetadata($stagingAbs);
       }
     }
 
     $currentPosterPath = UploadOperationFile::where('id', $file->id)->value('poster_path');
-    if (!$currentPosterPath) {
-      $probe = $probe ?? $this->ffmpeg->probeMetadata($stagingAbs);
-      if ($probe['hasVideo']) {
-        $posterRel = "memories/{$event->code}/{$operation->memory_external_id}/posters/{$file->file_key}.jpg";
-        $posterAbs = $posterTargetFor($posterRel);
-        if ($this->ffmpeg->extractPosterJpg($stagingAbs, $posterAbs)) {
-          $onPosterReady($posterRel);
+    if (!$currentPosterPath && !empty($probe['hasVideo'])) {
+      $posterRel = "memories/{$event->code}/{$operation->memory_external_id}/posters/{$file->file_key}.jpg";
+      $posterAbs = $posterTargetFor($posterRel);
+      if ($this->ffmpeg->extractPosterJpg($stagingAbs, $posterAbs)) {
+        $onPosterReady($posterRel);
+      }
+    }
+  }
+
+  private function concatenateChunkStreams(
+    UploadOperationFile $file,
+    Event $event,
+    UploadOperation $operation,
+    $targetDisk,
+    $outHandle,
+  ): void {
+    for ($idx = 0; $idx < $file->total_chunks; $idx++) {
+      $partPath = $this->helper->chunkPartPathFor($event, $operation, $file, $idx);
+      if (!$targetDisk->exists($partPath)) {
+        throw new \RuntimeException("Falta el fragmento #{$idx} para \"{$file->original_name}\".");
+      }
+      $inStream = $targetDisk->readStream($partPath);
+      if ($inStream === false) {
+        throw new \RuntimeException("No se pudo leer el fragmento #{$idx} de \"{$file->original_name}\".");
+      }
+      try {
+        stream_copy_to_stream($inStream, $outHandle);
+      } finally {
+        if (is_resource($inStream)) {
+          fclose($inStream);
         }
       }
     }
@@ -440,21 +573,7 @@ final readonly class ProcessUploadOperationFileAction
       }
 
       try {
-        for ($idx = 0; $idx < $file->total_chunks; $idx++) {
-          $partPath = $this->helper->chunkPartPathFor($event, $operation, $file, $idx);
-          if (!$targetDisk->exists($partPath)) {
-            throw new \RuntimeException("Falta el fragmento #{$idx} para \"{$file->original_name}\".");
-          }
-          $inHandle = fopen($targetDisk->path($partPath), 'rb');
-          if ($inHandle === false) {
-            throw new \RuntimeException("No se pudo leer el fragmento #{$idx} de \"{$file->original_name}\".");
-          }
-          try {
-            stream_copy_to_stream($inHandle, $outHandle);
-          } finally {
-            fclose($inHandle);
-          }
-        }
+        $this->concatenateChunkStreams($file, $event, $operation, $targetDisk, $outHandle);
         fflush($outHandle);
       } finally {
         fclose($outHandle);
@@ -477,24 +596,10 @@ final readonly class ProcessUploadOperationFileAction
       }
 
       try {
-        for ($idx = 0; $idx < $file->total_chunks; $idx++) {
-          $partPath = $this->helper->chunkPartPathFor($event, $operation, $file, $idx);
-          if (!$targetDisk->exists($partPath)) {
-            throw new \RuntimeException("Falta el fragmento #{$idx} para \"{$file->original_name}\".");
-          }
-          $inStream = $targetDisk->readStream($partPath);
-          if ($inStream === false) {
-            throw new \RuntimeException("No se pudo leer el fragmento #{$idx} de \"{$file->original_name}\".");
-          }
-          try {
-            stream_copy_to_stream($inStream, $outHandle);
-          } finally {
-            if (is_resource($inStream)) {
-              fclose($inStream);
-            }
-          }
-        }
-      } finally { fclose($outHandle); }
+        $this->concatenateChunkStreams($file, $event, $operation, $targetDisk, $outHandle);
+      } finally {
+        fclose($outHandle);
+      }
 
       clearstatcache(true, $tmpMerged);
       $assembledSize = (int) (filesize($tmpMerged) ?: 0);

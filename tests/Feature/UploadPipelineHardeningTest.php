@@ -374,6 +374,128 @@ class UploadPipelineHardeningTest extends TestCase
     $this->assertStringEndsWith('.jpg', (string) $file->poster_path);
     Storage::disk('public')->assertExists($file->poster_path);
     $this->assertSame($file->poster_path, $file->mediaItem?->poster_path);
+    // H.264 1080p MP4 (<= 2K) skips redundant libx264 re-encoding so original bytes remain untouched
+    $this->assertSame(str_repeat('V', 2048), Storage::disk('public')->get($file->final_path));
+    Process::assertNotRan(static fn (PendingProcess $p): bool => is_array($p->command) && in_array('libx264', $p->command, true));
+  }
+
+  public function test_video_strategy_caps_at_2k_skips_h264_2k_and_remuxes_mov_without_reencode(): void
+  {
+    $processor = app(FfmpegVideoProcessor::class);
+
+    $this->assertSame(2560, FfmpegVideoProcessor::MAX_VIDEO_LONG_EDGE);
+    $this->assertSame(1440, FfmpegVideoProcessor::MAX_VIDEO_SHORT_EDGE);
+
+    $this->assertSame('passthrough', $processor->resolveVideoStrategy('clip.mp4', 'video/mp4', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'h264',
+      'audioCodec' => 'aac',
+      'width' => 2560,
+      'height' => 1440,
+    ]));
+
+    $this->assertSame('passthrough', $processor->resolveVideoStrategy('vertical_2k.mp4', 'video/mp4', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'h264',
+      'audioCodec' => 'aac',
+      'width' => 1440,
+      'height' => 2560,
+    ]));
+
+    $this->assertSame('remux', $processor->resolveVideoStrategy('iphone.mov', 'video/quicktime', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'h264',
+      'audioCodec' => 'aac',
+      'width' => 1920,
+      'height' => 1080,
+    ]));
+
+    $this->assertSame('transcode', $processor->resolveVideoStrategy('clip_4k.mp4', 'video/mp4', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'h264',
+      'audioCodec' => 'aac',
+      'width' => 3840,
+      'height' => 2160,
+    ]));
+
+    $this->assertSame('transcode', $processor->resolveVideoStrategy('vertical_4k.mp4', 'video/mp4', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'h264',
+      'audioCodec' => 'aac',
+      'width' => 2160,
+      'height' => 3840,
+    ]));
+
+    $this->assertSame('transcode', $processor->resolveVideoStrategy('hevc_2k.mp4', 'video/mp4', [
+      'hasVideo' => true,
+      'hasAudio' => true,
+      'videoCodec' => 'hevc',
+      'audioCodec' => 'aac',
+      'width' => 2560,
+      'height' => 1440,
+    ]));
+
+    config()->set('xv.ffmpeg_enabled', true);
+    config()->set('xv.ffmpeg_bin', 'ffmpeg');
+    Process::fake(function (PendingProcess $process) {
+      $cmd = is_array($process->command) ? $process->command : [$process->command];
+      $out = (string) end($cmd);
+      @mkdir(dirname($out), 0775, true);
+      file_put_contents($out, str_repeat('X', 512));
+
+      return Process::result(output: 'ok');
+    });
+
+    $tmpIn = tempnam(sys_get_temp_dir(), 'xv_test_4k_');
+    $tmpOut = $tmpIn . '.mp4';
+    file_put_contents($tmpIn, str_repeat('I', 64));
+
+    try {
+      $this->assertTrue($processor->transcodeToMp4($tmpIn, $tmpOut));
+      Process::assertRan(static function (PendingProcess $p): bool {
+        $cmd = is_array($p->command) ? $p->command : [$p->command];
+        $joined = implode(' ', $cmd);
+
+        return in_array('18', $cmd, true)
+          && str_contains($joined, '2560')
+          && str_contains($joined, '1440');
+      });
+    } finally {
+      @unlink($tmpIn);
+      @unlink($tmpOut);
+    }
+  }
+
+  public function test_upload_operation_progress_reflects_pure_upload_bytes_without_server_stall(): void
+  {
+    $op = new UploadOperation([
+      'status' => UploadOperation::STATUS_PROCESSING,
+      'total_files' => 3,
+      'uploaded_files' => 3,
+      'completed_files' => 1,
+      'failed_files' => 0,
+      'total_bytes' => 1200000,
+      'uploaded_bytes' => 1200000,
+    ]);
+
+    $this->assertSame(99, $op->progressPercent());
+
+    $opHalf = new UploadOperation([
+      'status' => UploadOperation::STATUS_UPLOADING,
+      'total_files' => 2,
+      'uploaded_files' => 0,
+      'completed_files' => 0,
+      'failed_files' => 0,
+      'total_bytes' => 1000,
+      'uploaded_bytes' => 500,
+    ]);
+
+    $this->assertSame(50, $opHalf->progressPercent());
   }
 
   public function test_missing_part_chunk_during_worker_assembly_throws_clear_error(): void

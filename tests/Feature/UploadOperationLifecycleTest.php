@@ -503,10 +503,9 @@ class UploadOperationLifecycleTest extends TestCase
     $this->assertEquals('completed', $file->status);
     $this->assertStringEndsWith('.jpg', (string) $file->final_path);
     $this->assertNotNull($file->mediaItem);
-    $this->assertNotEmpty($file->mediaItem->thumb_path);
-    $this->assertNotEquals($file->final_path, $file->mediaItem->thumb_path);
+    $this->assertSame($file->final_path, $file->mediaItem->thumb_path);
     Storage::disk('public')->assertExists($file->final_path);
-    Storage::disk('public')->assertExists($file->mediaItem->thumb_path);
+    $this->assertSame($jpegBytes, Storage::disk('public')->get($file->final_path));
   }
 
   public function test_raw_dng_rejected_and_raw_heic_bytes_marked_unsupported_without_broken_image(): void

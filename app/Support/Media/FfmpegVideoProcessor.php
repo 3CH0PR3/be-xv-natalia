@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Process;
 
 final readonly class FfmpegVideoProcessor
 {
+  public const MAX_VIDEO_LONG_EDGE = 2560;
+  public const MAX_VIDEO_SHORT_EDGE = 1440;
+
   public const TRANSCODE_EXTENSIONS = [
     'avi',
     'ts',
@@ -35,6 +38,8 @@ final readonly class FfmpegVideoProcessor
     'application/ogg',
   ];
 
+  private const WEB_SAFE_AUDIO_CODECS = ['aac', 'mp3'];
+
   public function isEnabled(): bool
   {
     return (bool) config('xv.ffmpeg_enabled', true);
@@ -55,11 +60,71 @@ final readonly class FfmpegVideoProcessor
     }
   }
 
-  public function requiresTranscode(string $originalName, ?string $mimeType = null): bool
+  public function exceedsMaxResolution(?int $width, ?int $height): bool
   {
-    // Siempre transcodificar: normaliza a mp4/h264 1080p sin importar el formato origen.
-    // Esto comprime 4K, reduce bitrate excesivo y garantiza compatibilidad web universal.
-    return true;
+    if (!$width || !$height || $width <= 0 || $height <= 0) {
+      return false;
+    }
+
+    return max($width, $height) > self::MAX_VIDEO_LONG_EDGE
+      || min($width, $height) > self::MAX_VIDEO_SHORT_EDGE;
+  }
+
+  /**
+   * Determina la estrategia óptima para el video:
+   * - 'transcode': supera 2K (2560x1440) o usa códec/contenedor no compatible universalmente.
+   * - 'remux': ya es H.264 <= 2K pero viene en MOV/M4V; solo reempaqueta a MP4 sin recodificar píxeles.
+   * - 'passthrough': ya es MP4 H.264 <= 2K; se conserva íntegro sin pérdida ni demora.
+   */
+  public function resolveVideoStrategy(string $originalName, ?string $mimeType, array $probe): string
+  {
+    $ext = strtolower((string) pathinfo($originalName, PATHINFO_EXTENSION));
+    $cleanMime = strtolower(trim(explode(';', (string) $mimeType)[0]));
+
+    if (in_array($ext, self::TRANSCODE_EXTENSIONS, true) || in_array($cleanMime, self::TRANSCODE_MIMES, true)) {
+      return 'transcode';
+    }
+
+    if (empty($probe['hasVideo'])) {
+      return 'passthrough';
+    }
+
+    if ($this->exceedsMaxResolution($probe['width'] ?? null, $probe['height'] ?? null)) {
+      return 'transcode';
+    }
+
+    $videoCodec = strtolower((string) ($probe['videoCodec'] ?? ''));
+    $hasAudio = !empty($probe['hasAudio']);
+    $audioCodec = strtolower((string) ($probe['audioCodec'] ?? ''));
+    $isWebVideoCodec = $videoCodec === 'h264';
+    $isWebAudioCodec = !$hasAudio || in_array($audioCodec, self::WEB_SAFE_AUDIO_CODECS, true);
+
+    if (!$isWebVideoCodec || !$isWebAudioCodec) {
+      return 'transcode';
+    }
+
+    if ($ext === 'mp4' || ($ext === '' && $cleanMime === 'video/mp4')) {
+      return 'passthrough';
+    }
+
+    if (in_array($ext, ['mov', 'm4v'], true) || in_array($cleanMime, ['video/quicktime', 'video/x-m4v'], true)) {
+      return 'remux';
+    }
+
+    return 'transcode';
+  }
+
+  public function requiresTranscode(string $originalName, ?string $mimeType = null, ?array $probe = null): bool
+  {
+    if ($probe !== null) {
+      return $this->resolveVideoStrategy($originalName, $mimeType, $probe) !== 'passthrough';
+    }
+
+    $ext = strtolower((string) pathinfo($originalName, PATHINFO_EXTENSION));
+    $cleanMime = strtolower(trim(explode(';', (string) $mimeType)[0]));
+
+    return in_array($ext, self::TRANSCODE_EXTENSIONS, true)
+      || in_array($cleanMime, self::TRANSCODE_MIMES, true);
   }
 
   public function probeMetadata(string $inputAbsPath): array
@@ -156,18 +221,16 @@ final readonly class FfmpegVideoProcessor
         '-preset',
         'veryfast',
         '-crf',
-        '23',
+        '18',
         '-pix_fmt',
         'yuv420p',
         '-vf',
-        // Escalar a máximo 1920x1080 (1080p) manteniendo aspecto original.
-        // force_original_aspect_ratio=decrease: solo baja si supera el límite.
-        // pad + trunc: garantiza dimensiones pares que libx264 requiere.
-        'scale=w=min(iw\,1920):h=min(ih\,1080):force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        // Limitar a 2K (2560x1440 horizontal / 1440x2560 vertical) preservando proporción y nitidez.
+        "scale=w='if(gte(iw\,ih)\,min(iw\,2560)\,min(iw\,1440))':h='if(gte(iw\,ih)\,min(ih\,1440)\,min(ih\,2560))':force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2",
         '-c:a',
         'aac',
         '-b:a',
-        '128k',
+        '192k',
         '-movflags',
         '+faststart',
         $outputAbsPath,
@@ -197,6 +260,51 @@ final readonly class FfmpegVideoProcessor
         'input' => basename($inputAbsPath),
         'error' => $e->getMessage(),
       ]);
+
+      return false;
+    }
+  }
+
+  public function remuxToMp4(string $inputAbsPath, string $outputAbsPath): bool
+  {
+    if (!$this->isEnabled() || !is_file($inputAbsPath)) {
+      return false;
+    }
+
+    $ffmpeg = $this->resolveFfmpegBinary();
+
+    $outDir = dirname($outputAbsPath);
+    if (!is_dir($outDir)) {
+      @mkdir($outDir, 0775, true);
+    }
+
+    try {
+      $result = Process::timeout(120)->run([
+        $ffmpeg,
+        '-y',
+        '-i',
+        $inputAbsPath,
+        '-c',
+        'copy',
+        '-movflags',
+        '+faststart',
+        $outputAbsPath,
+      ]);
+
+      clearstatcache(true, $outputAbsPath);
+      if ($result->successful() && is_file($outputAbsPath) && filesize($outputAbsPath) > 0) {
+        return true;
+      }
+
+      if (is_file($outputAbsPath)) {
+        @unlink($outputAbsPath);
+      }
+
+      return false;
+    } catch (\Throwable) {
+      if (is_file($outputAbsPath)) {
+        @unlink($outputAbsPath);
+      }
 
       return false;
     }

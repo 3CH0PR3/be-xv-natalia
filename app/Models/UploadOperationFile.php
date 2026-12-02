@@ -81,22 +81,18 @@ class UploadOperationFile extends Model
       return 100;
     }
 
-    if ($this->status === self::STATUS_PROCESSING) {
-      return 92;
-    }
-
-    if ($this->status === self::STATUS_UPLOADED) {
-      return 85;
+    if (in_array($this->status, [self::STATUS_UPLOADED, self::STATUS_PROCESSING], true)) {
+      return 99;
     }
 
     if ($this->byte_size <= 0) {
       return $this->total_chunks > 0
-        ? (int) min(80, round((count($this->receivedChunksList()) / $this->total_chunks) * 80))
+        ? (int) min(99, round((count($this->receivedChunksList()) / $this->total_chunks) * 100))
         : 0;
     }
 
     $ratio = min(1.0, max(0.0, $this->uploaded_bytes / $this->byte_size));
-    return (int) min(80, max(0, round($ratio * 80)));
+    return (int) min(99, max(0, round($ratio * 100)));
   }
 
   public function resolvePublicUrl(?string $path, ?string $origin = null): string

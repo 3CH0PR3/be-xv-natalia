@@ -146,9 +146,7 @@ class UploadOperation extends Model
     }
 
     $uploadFraction = min(1.0, max(0.0, $this->uploaded_bytes / $this->total_bytes));
-    $doneFiles = $this->completed_files + $this->failed_files;
-    $processFraction = $this->total_files > 0 ? min(1.0, $doneFiles / $this->total_files) : 0.0;
 
-    return (int) min(99, max(0, round(($uploadFraction * 80) + ($processFraction * 20))));
+    return (int) min(99, max(0, round($uploadFraction * 100)));
   }
 }
