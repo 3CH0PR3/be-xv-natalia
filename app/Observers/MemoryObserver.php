@@ -3,6 +3,7 @@
 namespace App\Observers;
 
 use App\Models\Event;
+use App\Models\GuestNotification;
 use App\Models\Memory;
 use App\Models\UploadOperation;
 use App\Models\UploadOperationFile;
@@ -68,6 +69,10 @@ class MemoryObserver
       ->groupBy(fn ($item) => $item->disk ?: config('xv.media_disk', 'public'))
       ->map(fn ($items) => $items->flatMap->storedPaths()->filter()->values()->all())
       ->all();
+
+    if ($memoryExternalId) {
+      GuestNotification::where('memory_external_id', $memoryExternalId)->delete();
+    }
 
     $operationIds = UploadOperation::query()
       ->where('memory_id', $memory->id)
