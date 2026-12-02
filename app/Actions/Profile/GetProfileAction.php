@@ -11,6 +11,7 @@ use App\Support\Cache\Keys\EventKeys;
 use App\Traits\Cache\CacheableCache;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -148,16 +149,9 @@ class GetProfileAction
       ->orderByDesc('timestamp_ms')
       ->get();
 
-    $totalPhotos = 0;
-    $totalVideos = 0;
-
-    foreach ($memories as $mem) {
-      if ($mem->media_type === 'video') {
-        $totalVideos++;
-      } else {
-        $totalPhotos++;
-      }
-    }
+    $counts = $this->computeMediaCounts($memories);
+    $totalPhotos = $counts['totalPhotos'];
+    $totalVideos = $counts['totalVideos'];
 
     $totalReactions = GetProfileReactionsAction::countActivityForLock($lock->event_id, $lock);
 
@@ -220,6 +214,8 @@ class GetProfileAction
       ->orderByDesc('timestamp_ms')
       ->get();
 
+    $counts = $this->computeMediaCounts($memories);
+
     $request = app()->bound('request') ? app('request') : new Request();
     $page = max(1, (int) $request->query('page', 1));
     $perPage = max(1, min(50, (int) $request->query('perPage', 10)));
@@ -240,8 +236,8 @@ class GetProfileAction
       'isOwnProfile' => $isOwn,
       'stats' => [
         'totalMemories' => $memories->count(),
-        'totalPhotos' => $memories->where('media_type', '!=', 'video')->count(),
-        'totalVideos' => $memories->where('media_type', 'video')->count(),
+        'totalPhotos' => $counts['totalPhotos'],
+        'totalVideos' => $counts['totalVideos'],
         'totalReactions' => 0,
       ],
       'pagination' => [
@@ -251,6 +247,34 @@ class GetProfileAction
         'hasMore' => ($offset + $perPage) < $memories->count(),
       ],
       'memories' => MemoryResource::collection($pagedMemories)->resolve($request),
+    ];
+  }
+
+  private function resolveEffectiveMediaType(Memory $memory): string
+  {
+    $cover = $memory->relationLoaded('mediaItems')
+      ? $memory->mediaItems->first()
+      : $memory->mediaItems()->first();
+
+    return (string) ($cover?->media_type ?: $memory->media_type ?: 'image');
+  }
+
+  private function computeMediaCounts(Collection $memories): array
+  {
+    $totalPhotos = 0;
+    $totalVideos = 0;
+
+    foreach ($memories as $mem) {
+      if ($this->resolveEffectiveMediaType($mem) === 'video') {
+        $totalVideos++;
+      } else {
+        $totalPhotos++;
+      }
+    }
+
+    return [
+      'totalPhotos' => $totalPhotos,
+      'totalVideos' => $totalVideos,
     ];
   }
 }

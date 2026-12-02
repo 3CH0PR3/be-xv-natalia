@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\DeviceLock;
 use App\Models\Event;
 use App\Models\EventTable;
+use App\Models\Memory;
+use App\Models\MemoryMediaItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -358,5 +360,81 @@ class ProfileTest extends TestCase
     $ownProfileByIdRes->assertStatus(200)
       ->assertJsonPath('data.isOwnProfile', true)
       ->assertJsonPath('data.stats.totalReactions', 3);
+  }
+
+  public function test_profile_stats_count_videos_from_cover_media_item_even_when_parent_media_type_is_image(): void
+  {
+    $event = Event::where('code', 'XV-NATALIA')->firstOrFail();
+
+    $this->postJson('/api/v1/checkin', [
+      'eventCode' => 'XV-NATALIA',
+      'tableCode' => 'Mesa 01',
+      'guestName' => 'Yorgely Test',
+      'deviceId' => 'dev-yorgely-1',
+      'actorKey' => 'mesa-1__yorgely-test',
+    ])->assertStatus(201);
+
+    // Simula un album mixto o subida paralela donde memories.media_type quedó en 'image' pero la portada (sort_order=0) es 'video'
+    $videoMemory = Memory::create([
+      'external_id' => 'xv-nat-test-vid-cover',
+      'event_id' => $event->id,
+      'guest_name' => 'Yorgely Test',
+      'table_code' => 'Mesa 01',
+      'owner_device_id' => 'dev-yorgely-1',
+      'owner_actor_key' => 'mesa-1__yorgely-test',
+      'moment_tag' => 'Fiesta en Vivo',
+      'caption' => '',
+      'media_type' => 'image',
+      'status' => Memory::STATUS_APPROVED,
+      'timestamp_ms' => 1796240000000,
+    ]);
+
+    MemoryMediaItem::create([
+      'memory_id' => $videoMemory->id,
+      'external_id' => 'vid-item-0',
+      'media_type' => 'video',
+      'disk' => 'public',
+      'file_path' => 'memories/test/vid.mp4',
+      'sort_order' => 0,
+    ]);
+
+    MemoryMediaItem::create([
+      'memory_id' => $videoMemory->id,
+      'external_id' => 'img-item-1',
+      'media_type' => 'image',
+      'disk' => 'public',
+      'file_path' => 'memories/test/img.jpg',
+      'sort_order' => 1,
+    ]);
+
+    $photoMemory = Memory::create([
+      'external_id' => 'xv-nat-test-photo-only',
+      'event_id' => $event->id,
+      'guest_name' => 'Yorgely Test',
+      'table_code' => 'Mesa 01',
+      'owner_device_id' => 'dev-yorgely-1',
+      'owner_actor_key' => 'mesa-1__yorgely-test',
+      'moment_tag' => 'Fiesta en Vivo',
+      'caption' => '',
+      'media_type' => 'image',
+      'status' => Memory::STATUS_APPROVED,
+      'timestamp_ms' => 1796240001000,
+    ]);
+
+    MemoryMediaItem::create([
+      'memory_id' => $photoMemory->id,
+      'external_id' => 'img-item-solo',
+      'media_type' => 'image',
+      'disk' => 'public',
+      'file_path' => 'memories/test/solo.jpg',
+      'sort_order' => 0,
+    ]);
+
+    $res = $this->getJson('/api/v1/profile/mesa-1__yorgely-test');
+
+    $res->assertStatus(200)
+      ->assertJsonPath('data.stats.totalMemories', 2)
+      ->assertJsonPath('data.stats.totalPhotos', 1)
+      ->assertJsonPath('data.stats.totalVideos', 1);
   }
 }

@@ -204,6 +204,11 @@ final readonly class ProcessUploadOperationFileAction
         ]
       );
 
+      $coverMediaType = $memory->mediaItems()->orderBy('sort_order')->value('media_type');
+      if ($coverMediaType && $memory->media_type !== $coverMediaType) {
+        $memory->update(['media_type' => $coverMediaType]);
+      }
+
       $lockedFile->update([
         'memory_media_item_id' => $mediaItem->id,
         'mime_type' => $resolvedMime,
