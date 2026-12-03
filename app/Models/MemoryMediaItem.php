@@ -22,8 +22,13 @@ class MemoryMediaItem extends Model
     'file_path',
     'thumb_path',
     'poster_path',
+    'optimized_path',
     'mime_type',
     'byte_size',
+    'optimized_byte_size',
+    'video_width',
+    'video_height',
+    'video_codec',
     'sort_order',
   ];
 
@@ -31,6 +36,9 @@ class MemoryMediaItem extends Model
   {
     return [
       'byte_size' => 'integer',
+      'optimized_byte_size' => 'integer',
+      'video_width' => 'integer',
+      'video_height' => 'integer',
       'sort_order' => 'integer',
     ];
   }
@@ -46,6 +54,7 @@ class MemoryMediaItem extends Model
       $this->file_path,
       $this->thumb_path,
       $this->poster_path,
+      $this->optimized_path,
     ]));
   }
 
@@ -71,6 +80,7 @@ class MemoryMediaItem extends Model
 
     return [
       'imageUrl' => $resolveUrl($this->file_path),
+      'playbackUrl' => $this->media_type === 'video' ? $resolveUrl($this->optimized_path) : '',
       'thumbUrl' => $resolveUrl($this->thumb_path),
       'posterUrl' => $resolveUrl($this->poster_path),
     ];

@@ -588,8 +588,10 @@ final class UploadOperationHelper
           'id' => $item['id'] ?? '',
           'mediaType' => $item['mediaType'] ?? 'image',
           'imageUrl' => $item['imageUrl'] ?? '',
+          'playbackUrl' => $item['playbackUrl'] ?? '',
           'thumbUrl' => $item['thumbUrl'] ?? '',
           'posterUrl' => $item['posterUrl'] ?? '',
+          'videoMeta' => $item['videoMeta'] ?? null,
         ];
       }, $memoryPayload['mediaItems']);
     }
@@ -671,6 +673,28 @@ final class UploadOperationHelper
   private function redisDispatchLockKey(int|string $fileId): string
   {
     return "xv:op_file:{$fileId}:dispatched";
+  }
+
+  public function writeStreamToDisk($disk, string $diskName, string $path, $stream, string $contentType, string $cacheControl = 'public, max-age=31536000, immutable'): bool
+  {
+    $driver = (string) (config("filesystems.disks.{$diskName}.driver") ?? 'local');
+    $options = $driver !== 'local'
+      ? [
+          'ContentType' => trim($contentType) !== '' ? $contentType : 'application/octet-stream',
+          'CacheControl' => $cacheControl,
+        ]
+      : [];
+
+    return (bool) $disk->writeStream($path, $stream, $options);
+  }
+
+  public function mimeForPosterExt(string $ext): string
+  {
+    return match (strtolower($ext)) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      default => 'image/jpeg',
+    };
   }
 
   public function normalizeUrlForOrigin(?string $url, ?string $requestOrigin): string

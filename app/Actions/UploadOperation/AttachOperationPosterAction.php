@@ -33,7 +33,13 @@ final readonly class AttachOperationPosterAction
     $stream = fopen($data->posterFile->getRealPath(), 'rb');
     if ($stream !== false) {
       try {
-        Storage::disk($targetDisk)->writeStream($posterPath, $stream);
+        $this->helper->writeStreamToDisk(
+          Storage::disk($targetDisk),
+          $targetDisk,
+          $posterPath,
+          $stream,
+          $this->helper->mimeForPosterExt($safeExt),
+        );
       } finally {
         if (is_resource($stream)) {
           fclose($stream);

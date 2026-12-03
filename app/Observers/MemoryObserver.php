@@ -65,7 +65,7 @@ class MemoryObserver
 
     // Collect file paths before CASCADE delete from database
     $filesByDisk = $memory->mediaItems()
-      ->get(['disk', 'file_path', 'thumb_path', 'poster_path'])
+      ->get(['disk', 'file_path', 'thumb_path', 'poster_path', 'optimized_path'])
       ->groupBy(fn ($item) => $item->disk ?: config('xv.media_disk', 'public'))
       ->map(fn ($items) => $items->flatMap->storedPaths()->filter()->values()->all())
       ->all();
